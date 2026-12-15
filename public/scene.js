@@ -1,79 +1,197 @@
 /*
- * Kuts & Kurls — scroll-driven strand sculpture (three.js)
+ * Kuts & Kurls — scroll-driven salon tools (three.js)
  *
- * The sculpture is a head of hair: ~150 gold strands drawn as tapered
- * ribbons. Every element on the page with a data-stage="…" attribute is a
- * keyframe. As the reader scrolls from one keyframe to the next, the hair goes
- * through what that part of the page describes — the salon visit:
+ * A professional blow dryer, a cutting comb, a tail comb, scissors, clippers
+ * and a colour shade fan, modelled in black and gold. Every element on the
+ * page with a data-stage="…" attribute is a keyframe: as the reader scrolls
+ * from one to the next, the tools move into what that part of the page is
+ * about.
  *
- *   arrive   long, slightly frizzy hair falls from the crown
- *   consult  strands fan out and a ring travels along them (condition check)
- *   cut      a blade line crosses; ends fade and the clippings fall
- *   colour   dye travels root to tip; some strands lift into highlights
- *   curl     ends coil first, then the full length (perm)
- *   care     frizz settles and a sheen runs down the hair (treatment)
- *   beauty   the strands regroup as lashes, a lower lash line and a brow
- *   compare  left half keeps every step, right half loses them
- *   ledger   one gold line per menu, drawn from its lowest to highest price
- *   visit    the strands gather into a map pin over the salon
+ *   arrive   the kit, floating together
+ *   consult  the tools laid out on a tray, untouched, while you talk first
+ *   cut      scissors over comb; the blades close as you scroll; clippers buzz
+ *   colour   a shade fan opens from light gold to deep brown; tail comb
+ *   curl     the dryer's airflow coils (curl and volume)
+ *   care     low heat, slow even air; the comb glides through it
+ *   beauty   the smaller tools turn under a passing light (hygiene)
+ *   compare  every tool stands on one measured baseline (consistency)
+ *   ledger   one gold line per menu, from its lowest to its highest price
+ *   visit    the scissors close and point down to the salon
  *
- * All morphing happens in the vertex shader, so a scroll only updates a few
- * uniforms. Reduced-motion users get still frames that change per section.
+ * Reduced-motion users get still frames that change per section.
  */
 import {
   WebGLRenderer,
   Scene,
   PerspectiveCamera,
   Group,
+  Mesh,
+  Points,
+  LineLoop,
+  LineSegments,
   BufferGeometry,
   BufferAttribute,
   ShaderMaterial,
-  Mesh,
-  Points,
-  Line,
-  LineLoop,
+  MeshPhysicalMaterial,
+  MeshStandardMaterial,
+  MeshBasicMaterial,
+  DirectionalLight,
+  PointLight,
+  PMREMGenerator,
+  Color,
   Vector2,
+  Vector3,
+  Shape,
+  CatmullRomCurve3,
+  LatheGeometry,
+  ExtrudeGeometry,
+  TubeGeometry,
+  TorusGeometry,
+  CylinderGeometry,
+  CapsuleGeometry,
+  SphereGeometry,
+  BoxGeometry,
+  PlaneGeometry,
   AdditiveBlending,
   DoubleSide,
+  BackSide,
+  ACESFilmicToneMapping,
 } from "./vendor/three.min.js";
 
 /* ------------------------------------------------------------------ */
 /* Stage presets                                                       */
 /* ------------------------------------------------------------------ */
 
-const BASE = {
-  fan: 0, scan: 0, cut: 0, dye: 0, curl: 0, frizz: 0.7, sheen: 0,
-  lash: 0, ledger: 0, pin: 0, split: 0,
-  dim: 1, mdim: 0.7, x: 0.4, rot: 0, tilt: 0,
+// Tools: D dryer, S scissors, C cutting comb, T tail comb, B clippers, F shade fan.
+// A pose is [x, y, z, rotX, rotY, rotZ, scale]; scale 0 means off stage.
+const TOOLS = ["D", "S", "C", "T", "B", "F"];
+const POSE_KEYS = ["x", "y", "z", "rx", "ry", "rz", "s"];
+
+// Where each tool waits while it is off stage, so it leaves in a sensible direction.
+const OFF = {
+  D: [1.9, 1.5, -1.2, 0.2, -0.6, 0.2, 0],
+  S: [-1.8, -1.2, -0.6, 0.3, 0.4, 0.9, 0],
+  C: [1.6, -1.7, -0.6, 0.4, 0.1, -0.4, 0],
+  T: [-1.7, 1.2, -0.8, 0.3, 0.2, -1.1, 0],
+  B: [2.0, -0.5, -0.6, 0.2, -0.6, 1.3, 0],
+  F: [-1.5, -1.5, -0.8, 0.1, -0.2, 0.4, 0],
+};
+
+const FX = {
+  open: 0, snip: 0, buzz: 0, air: 0, spiral: 0, turb: 0, heat: 0.5, fan: 0, glide: 0,
+  tray: 0, ruler: 0, sweep: 0, ledger: 0, pin: 0, spin: 0, idle: 1,
+  dim: 1, mdim: 0.7, rot: 0, tilt: 0, zoom: 1,
+  // Placement. With free = 1 the tools fill the part of the screen the
+  // section's text leaves empty (measured: fl = where the text column ends,
+  // fr = where it ends on the right, ft/fb = the free band's top and bottom).
+  // With free = 0 they sit at x. On narrow screens the composition is
+  // shifted by nx (in its own units) and scaled by nzoom.
+  nx: 0, nzoom: 1,
+  free: 1, fl: 0.5, fr: 0.975, ft: 0.08, fb: 0.98, x: 0.42,
+};
+
+const KIT = {
+  D: [0.3, 0.78, -0.45, 0.12, -0.55, 0.06, 0.88],
+  S: [-0.62, -0.5, 0.45, 0.2, 0.2, 0.52, 0.9],
+  C: [0.45, -1.22, 0.2, 0.18, 0.05, -0.12, 0.84],
+  T: [-1.3, 0.62, -0.3, 0.35, 0.25, -1.32, 0.8],
+  B: [1.42, -0.32, 0.2, 0.25, -0.5, 1.3, 0.84],
+  open: 0.45,
+};
+
+const TRAY = {
+  B: [0.12, 0.8, 0, -0.3, 0, 0, 0.86],
+  S: [0.02, 0.22, 0, 0, 0, 0, 0.88],
+  C: [0.0, -0.32, 0, 0, 0, 0, 0.92],
+  T: [0.14, -0.76, 0, 0, 0, 0, 1.0],
+  tray: 1, idle: 0, tilt: -0.55, rot: 0.08,
+};
+
+const SCISSOR_OVER_COMB = {
+  S: [-0.12, 0.32, 0.45, 0.05, -0.2, 0.1, 1.08],
+  C: [0.12, -0.08, 0.15, 0.05, -0.2, 0.1, 0.98],
+  B: [-1.05, -1.1, -0.4, 0.35, 0.45, 1.05, 0.7],
+  open: 0.08, snip: 1, buzz: 1, rot: 0.05,
+};
+
+const SHADE_FAN = {
+  F: [-0.55, -0.55, 0.1, 0.1, -0.2, 0.32, 1.3],
+  T: [0.4, -0.95, 0.55, 0.35, -0.25, 0.28, 1.0],
+  fan: 1, rot: -0.05,
+};
+
+const AIR_CURL = {
+  D: [-0.55, 0.3, 0.1, 0.12, -0.32, 0.1, 1.08],
+  air: 1, spiral: 1, heat: 0.9, rot: 0.08, nx: 0.42, nzoom: 0.86,
+};
+
+const AIR_CARE = {
+  D: [-0.7, 0.55, 0.0, 0.05, -0.22, -0.2, 1.0],
+  C: [0.65, -0.35, 0.3, 0.5, -0.22, -0.2, 0.92],
+  air: 0.75, spiral: 0, heat: 0.12, glide: 1, rot: -0.05, nx: 0.4, nzoom: 0.88,
+};
+
+const HYGIENE = {
+  S: [0.0, 0.8, 0.1, 0, 0, Math.PI / 2, 0.64],
+  T: [0.9, 0.0, 0.1, 0, 0, 0, 0.66],
+  C: [0.0, -0.8, 0.1, 0, 0, -Math.PI / 2, 0.62],
+  B: [-0.88, 0.0, 0.1, 0, 0, Math.PI, 0.66],
+  sweep: 1, spin: 1, idle: 0.3, tilt: -0.1,
+};
+
+const BASELINE = {
+  S: [-0.96, -0.03, 0, 0, 0, Math.PI / 2, 0.82],
+  T: [-0.32, -0.03, 0, 0, 0, Math.PI / 2, 0.88],
+  C: [0.32, -0.16, 0, 0, 0, Math.PI / 2, 0.86],
+  B: [0.96, -0.125, 0, 0, 0, Math.PI / 2, 0.9],
+  ruler: 1, idle: 0, rot: 0.12,
+};
+
+const PIN = {
+  S: [0.0, 0.42, 0.1, 0, 0, -Math.PI / 2, 1.05],
+  open: 0, pin: 1, idle: 0.3,
 };
 
 const PRESETS = {
-  // Home: the visit, in order. Each step keeps what the previous ones did.
-  arrive: { frizz: 0.8, x: 0.36, rot: -0.18, mdim: 0.8 },
-  consult: { fan: 1, scan: 1, frizz: 0.95, rot: 0.1 },
-  cut: { cut: 1, frizz: 0.55, rot: 0.3 },
-  colour: { cut: 1, dye: 1, frizz: 0.45, rot: -0.25 },
-  curl: { cut: 1, dye: 1, curl: 1, frizz: 0.3, rot: 0.55, tilt: 0.08 },
-  care: { cut: 1, dye: 1, curl: 0.4, frizz: 0, sheen: 1, rot: -0.35 },
-  beauty: { cut: 1, dye: 1, lash: 1, frizz: 0, sheen: 0.5, rot: 0.05 },
-  compare: { cut: 1, dye: 1, curl: 0.35, split: 1, frizz: 0, sheen: 0.5, x: 0.43, rot: 0 },
-  ledger: { cut: 1, dye: 1, ledger: 1, frizz: 0, rot: -0.12 },
-  "ledger-dim": { cut: 1, dye: 1, ledger: 1, frizz: 0, x: 0, rot: 0, dim: 0.15, mdim: 0.9 },
-  visit: { cut: 1, dye: 1, pin: 1, frizz: 0 },
-  "visit-dim": { cut: 1, dye: 1, pin: 1, frizz: 0, dim: 0.2, mdim: 1 },
+  // Home: the visit, in order.
+  arrive: { ...KIT, zoom: 1.12, mdim: 0.45 },
+  consult: TRAY,
+  cut: SCISSOR_OVER_COMB,
+  colour: SHADE_FAN,
+  curl: AIR_CURL,
+  care: AIR_CARE,
+  beauty: HYGIENE,
+  compare: BASELINE,
+  ledger: { ledger: 1, rot: -0.12 },
+  "ledger-dim": { ledger: 1, free: 0, x: 0, rot: 0, dim: 0.15, mdim: 0.9 },
+  visit: PIN,
+  "visit-dim": { ...PIN, dim: 0.2, mdim: 1 },
   // Inner pages
-  inspect: { fan: 1, scan: 1, frizz: 0.6, dim: 0.6, mdim: 0.6 },
-  "inspect-dim": { fan: 1, scan: 1, frizz: 0.6, dim: 0.22, mdim: 0.8 },
-  frizz: { frizz: 1.15, rot: 0.1 },
-  sleek: { frizz: 0, sheen: 1, rot: -0.2 },
-  perm: { curl: 1, frizz: 0.12, sheen: 0.45, rot: 0.5, tilt: 0.06 },
-  "cut-only": { cut: 1, frizz: 0.3, rot: 0.25 },
-  "curl-only": { cut: 1, curl: 1, frizz: 0.2, rot: 0.5 },
-  "care-only": { cut: 1, dye: 1, curl: 0.6, frizz: 0, sheen: 1, rot: -0.3 },
-  quiet: { frizz: 0.4, dim: 0.3 },
+  inspect: { ...TRAY, dim: 0.6, mdim: 0.6 },
+  "inspect-dim": { ...TRAY, dim: 0.22, mdim: 0.8 },
+  frizz: { ...AIR_CURL, spiral: 0, turb: 1, heat: 1, air: 1 },
+  sleek: AIR_CARE,
+  perm: AIR_CURL,
+  "cut-only": SCISSOR_OVER_COMB,
+  "curl-only": AIR_CURL,
+  "care-only": AIR_CARE,
+  quiet: { ...KIT, dim: 0.3, mdim: 0.6 },
 };
 
+/* Flatten poses into one numeric record so stages can be blended key by key. */
+const BASE = { ...FX };
+for (const t of TOOLS) POSE_KEYS.forEach((k, i) => (BASE[t + k] = OFF[t][i]));
 const KEYS = Object.keys(BASE);
+
+function flatten(preset) {
+  const out = { ...BASE };
+  for (const [k, v] of Object.entries(preset)) {
+    if (TOOLS.includes(k)) POSE_KEYS.forEach((pk, i) => (out[k + pk] = v[i]));
+    else out[k] = v;
+  }
+  return out;
+}
+const FLAT = Object.fromEntries(Object.entries(PRESETS).map(([k, v]) => [k, flatten(v)]));
 
 // Menu price ranges (SGD), in menu order. Replaced by the live menu when the
 // page has one, so the chart always matches the published prices.
@@ -82,287 +200,59 @@ const DEFAULT_RANGES = [
   [38, 98], [20, 68], [20, 68], [60, 73], [15, 48], [3, 100],
 ];
 
-const CUT_LEN = 0.58; // the share of each strand that is kept after the cut
-
 /* ------------------------------------------------------------------ */
-/* Shaders                                                             */
+/* Shaders for the effects                                             */
 /* ------------------------------------------------------------------ */
 
-const STRAND_VERT = /* glsl */ `
+const AIR_VERT = /* glsl */ `
 attribute vec4 aSeed;
 uniform float uTime;
 uniform float uMotion;
-uniform vec2 uRes;
+uniform float uAir;
+uniform float uSpiral;
+uniform float uTurb;
+uniform float uHeat;
 uniform float uPx;
-uniform float uSegs;
-uniform float uN;
-uniform float uFan;
-uniform float uScan;
-uniform float uCut;
-uniform float uCutLen;
-uniform float uDye;
-uniform float uCurl;
-uniform float uFrizz;
-uniform float uSheen;
-uniform float uLash;
-uniform float uLedger;
-uniform float uPin;
-uniform float uSplit;
 uniform float uDim;
-uniform vec2 uRanges[13];
-
-varying vec3 vColor;
+uniform float uMouth;
 varying float vAlpha;
-varying float vSide;
-varying float vW;
-varying float vWg;
-
-#define PI 3.141592653589793
+varying vec3 vColor;
 #define TAU 6.283185307179586
-
-float sq(float x) { return x * x; }
-
-float gU; float gR1; float gR2; float gR3; float gA; float gL;
-float gTCut; float gTVis; float gIsCut; float gDx; float gRight;
-vec3 gRoot; vec3 gDir;
-
-void setupStrand() {
-  gU = aSeed.x; gR1 = aSeed.y; gR2 = aSeed.z; gR3 = aSeed.w;
-  gA = (gU - 0.5) * 2.3 + (gR1 - 0.5) * 0.06;
-  gRoot = vec3(sin(gA) * 0.6, 1.42 + 0.08 * cos(gA) + (gR2 - 0.5) * 0.05,
-               cos(gA) * 0.32 - 0.08 + (gR3 - 0.5) * 0.12);
-  gL = 2.95 * (0.93 + 0.07 * gR1);
-  gDir = normalize(vec3(sin(gA) * 0.34, -1.0, cos(gA) * 0.10));
-  float xs = gRoot.x + gDir.x * gL * uCutLen + sin(gA) * 0.2;
-  float blade = mix(-1.75, 1.75, uCut);
-  gDx = blade - xs;
-  gIsCut = step(0.0, gDx) * step(0.0005, uCut);
-  gTCut = mix(1.0, uCutLen, gIsCut);
-  gRight = step(0.5, gU);
-  // In the comparison the right half has uneven ends.
-  gTVis = gTCut * mix(1.0, 0.78 + 0.5 * gR3, uSplit * gRight);
-}
-
-vec3 hairAt(float t) {
-  float tv = clamp(t / gTCut, 0.0, 1.2);
-  float Lc = gL * (1.0 - 0.28 * uCurl);
-  vec3 p = gRoot + gDir * Lc * t;
-  p.x += sin(gA) * 0.2 * smoothstep(0.0, 0.4, t);
-  // consult: the hair is lifted and fanned out to be looked at
-  float phi = (gU - 0.5) * 2.7;
-  vec3 pf = vec3(sin(phi) * 0.06, 1.05, (gR2 - 0.5) * 0.08)
-          + vec3(sin(phi), -cos(phi), (gR3 - 0.5) * 0.35) * gL * 0.6 * t;
-  p = mix(p, pf, uFan);
-  // sway
-  float sw = uMotion * t * t;
-  p.x += sin(uTime * 0.7 + gR1 * TAU + t * 2.4) * 0.07 * sw;
-  p.z += cos(uTime * 0.55 + gR2 * TAU + t * 1.9) * 0.05 * sw;
-  // perm: the ends coil first, then the whole length
-  // neighbouring strands share a phase, so they coil together as ringlets
-  float ck = smoothstep(0.03, 0.3, tv) * clamp(uCurl * 1.6 - (1.0 - tv) * 0.6, 0.0, 1.0);
-  float rl = floor(gU * 28.0);
-  float rh = fract(sin(rl * 12.9898 + 4.1) * 43758.5453);
-  float R = 0.14 * (0.8 + 0.4 * rh) * ck;
-  float w = TAU * (2.4 + 0.9 * rh) * tv + rh * TAU + (gR1 - 0.5) * 0.5;
-  p.x += R * cos(w) + sin(gA) * 0.25 * uCurl * tv + (gR2 - 0.5) * 0.04 * ck;
-  p.z += R * sin(w);
-  // frizz (and the unkept half of the comparison)
-  float fz = uFrizz + uSplit * gRight * 1.3;
-  vec3 fr = vec3(sin(t * 41.0 + gR1 * 60.0), sin(t * 37.0 + gR2 * 50.0 + 1.3), sin(t * 29.0 + gR3 * 40.0 + 2.1))
-          + 0.5 * vec3(sin(t * 83.0 + gR3 * 31.0), sin(t * 71.0 + gR1 * 17.0), sin(t * 97.0 + gR2 * 23.0));
-  p += fr * 0.032 * fz * smoothstep(0.08, 0.7, t);
-  p.x += uSplit * gRight * (gR1 - 0.5) * 0.4 * t;
-  p.y += uSplit * gRight * (gR2 - 0.5) * 0.25 * t;
-  return p;
-}
-
-vec3 lashAt(float t) {
-  float tv = clamp(t / gTCut, 0.0, 1.0);
-  float s = fract(gU * uN * 0.6180339 + 0.11);
-  float g = fract(gU * uN * 0.7548777 + 0.31);
-  vec3 p;
-  if (g < 0.58) {
-    // upper lashes along the lid, curling up and back
-    float a = (s - 0.5) * 2.1;
-    vec3 base = vec3(1.12 * sin(a), 0.30 * cos(a * 1.3) - 0.02, 0.28 * cos(a));
-    float len = 0.46 * (0.45 + 0.55 * sin(PI * clamp(s * 0.85 + 0.15, 0.0, 1.0))) * (0.85 + 0.3 * gR1);
-    vec3 n = normalize(vec3(sin(a) * 0.95, 1.0, 0.5));
-    p = base + n * len * tv;
-    p.x += sin(a) * 0.22 * len * tv * tv;
-    p.y += 0.12 * len * tv * tv;
-    p.z -= 0.6 * len * tv * tv;
-  } else if (g < 0.78) {
-    // lower lash line
-    float a = (s - 0.5) * 1.9;
-    vec3 base = vec3(sin(a), -0.24 * cos(a * 1.25) - 0.02, 0.26 * cos(a));
-    float len = 0.17 * (0.5 + 0.5 * sin(PI * s)) * (0.8 + 0.4 * gR1);
-    vec3 n = normalize(vec3(sin(a) * 0.8, -1.0, 0.3));
-    p = base + n * len * tv;
-  } else {
-    // brow
-    vec3 base = vec3(mix(-1.15, 1.2, s), 0.84 + 0.2 * sin((s * 0.8 + 0.12) * PI) + (gR2 - 0.5) * 0.07, 0.15);
-    vec3 d = normalize(vec3(0.9, mix(0.75, -0.25, s), 0.0));
-    p = base + d * 0.2 * (0.7 + 0.6 * gR1) * tv;
-  }
-  return p + vec3(0.0, -0.05, 0.0);
-}
-
-vec3 ledgerAt(float t) {
-  float tv = clamp(t / gTCut, 0.0, 1.0);
-  float row = min(floor(gU * 13.0), 12.0);
-  float j = fract(gU * 13.0);
-  vec2 r = uRanges[int(row)];
-  float x = mix(r.x, r.y, tv);
-  float y = mix(1.2, -1.2, row / 12.0) + (j - 0.5) * 0.045;
-  y += sin(x * 3.0 + uTime * 0.6 * uMotion + row) * 0.008;
-  return vec3(x, y, (gR2 - 0.5) * 0.12);
-}
-
-vec3 pinAt(float t) {
-  float tv = clamp(t / gTCut, 0.0, 1.0);
-  float spin = uTime * 0.25 * uMotion;
-  float c = cos(spin);
-  float s = sin(spin);
-  if (gR3 > 0.86) {
-    float th = tv * TAU + gR1 * 0.2;
-    float rr = 0.2 + (gR2 - 0.5) * 0.02;
-    vec2 q = vec2(rr * cos(th), 0.42 + rr * sin(th));
-    return vec3(q.x * c, q.y, q.x * s);
-  }
-  float phi = gU * TAU + spin;
-  float y = mix(-1.3, 1.1, tv);
-  float r = 0.66 * sin(PI * pow(tv, 1.6));
-  return vec3(r * cos(phi), y, r * sin(phi));
-}
-
-vec3 shapeAt(float t) {
-  float wS = uLash + uLedger + uPin;
-  float wH = clamp(1.0 - wS, 0.0, 1.0);
-  vec3 p = vec3(0.0);
-  if (wH > 0.0005) p += hairAt(t) * wH;
-  if (uLash > 0.0005) p += lashAt(t) * uLash;
-  if (uLedger > 0.0005) p += ledgerAt(t) * uLedger;
-  if (uPin > 0.0005) p += pinAt(t) * uPin;
-  // a loose swirl while one form turns into another
-  float m = clamp((wS * wH + uLash * uLedger + uLedger * uPin + uLash * uPin) * 4.0, 0.0, 1.0);
-  p += vec3(sin(t * 5.0 + gR1 * TAU), cos(t * 4.0 + gR2 * TAU), sin(t * 3.0 + gR3 * TAU)) * 0.28 * m;
-  return p;
-}
-
 void main() {
-  float t = position.x;
-  float side = position.y;
-  setupStrand();
-
-  float dt = 1.0 / uSegs;
-  bool fwd = t < 1.0 - 0.5 * dt;
-  float t1 = fwd ? t + dt * 0.5 : t - dt * 0.5;
-  vec3 p0 = shapeAt(t);
-  vec3 p1 = shapeAt(t1);
-  vec4 c0 = projectionMatrix * modelViewMatrix * vec4(p0, 1.0);
-  vec4 c1 = projectionMatrix * modelViewMatrix * vec4(p1, 1.0);
-  vec2 s0 = c0.xy / c0.w * uRes * 0.5;
-  vec2 s1 = c1.xy / c1.w * uRes * 0.5;
-  vec2 d = fwd ? s1 - s0 : s0 - s1;
-  float len = length(d);
-  vec2 n = len > 1e-4 ? vec2(-d.y, d.x) / len : vec2(0.0, 1.0);
-
-  float tvc = clamp(t / gTCut, 0.0, 1.0);
-  float wpx = uPx * mix(1.8, 0.45, tvc) * (0.8 + 0.4 * gR1);
-  wpx = mix(wpx, uPx * 1.1, uLedger);
-  float W = max(wpx, 1.0) + 1.0;
-  c0.xy += n * side * W * 0.5 / (uRes * 0.5) * c0.w;
-  gl_Position = c0;
-  vSide = side;
-  vW = wpx;
-  vWg = W;
-
-  // colour: natural antique gold, then dye from root to tip
-  vec3 natural = vec3(0.62, 0.48, 0.27);
-  vec3 dyed = mix(vec3(0.24, 0.14, 0.05), vec3(0.93, 0.68, 0.30), smoothstep(0.0, 0.5, tvc));
-  dyed = mix(dyed, vec3(1.0, 0.91, 0.70), smoothstep(0.5, 1.0, tvc));
-  dyed = mix(dyed, vec3(1.0, 0.96, 0.85), step(0.8, gR2) * smoothstep(0.06, 0.3, tvc));
-  float front = uDye * 1.35 - 0.2;
-  vec3 col = mix(natural, dyed, 1.0 - smoothstep(front - 0.12, front, tvc));
-  col += vec3(1.0, 0.78, 0.4) * exp(-sq((tvc - front) / 0.035)) * sin(PI * clamp(uDye, 0.0, 1.0)) * 0.9;
-
-  float alpha = 0.42;
-  // consult: a ring travels outward along the fanned strands
-  float ring = uMotion > 0.5 ? fract(uTime * 0.16) : 0.55;
-  col += vec3(1.0, 0.95, 0.8) * exp(-sq((t - ring) / 0.02)) * uScan * 1.4;
-  // care: shine
-  float sp = fract(uTime * 0.09 * uMotion + gU * 0.55 + 0.3) * 1.5 - 0.25;
-  col *= 1.0 + 0.3 * uSheen;
-  col += vec3(1.0, 0.93, 0.78) * exp(-sq((tvc - sp) / 0.07)) * uSheen * 0.8;
-  // compare: the right half is dull
-  float dull = uSplit * gRight;
-  float lum = dot(col, vec3(0.3, 0.59, 0.11));
-  col = mix(col, vec3(lum) * vec3(0.62, 0.6, 0.56), dull);
-  alpha *= 1.0 - 0.45 * dull;
-  // lashes, ledger and pin read as pure gold
-  col = mix(col, mix(vec3(0.85, 0.63, 0.3), vec3(1.0, 0.9, 0.68), tvc), clamp(uLedger + uPin, 0.0, 1.0) * 0.6);
-  col = mix(col, mix(vec3(0.55, 0.4, 0.2), vec3(1.0, 0.88, 0.6), tvc), uLash * 0.5);
-
-  alpha *= smoothstep(0.0, 0.03, tvc) * (1.0 - 0.55 * smoothstep(0.75, 1.0, tvc));
-  // cut ends fade as the blade passes them
-  float sn = gIsCut * step(gTVis + 0.0001, t);
-  alpha *= 1.0 - sn * smoothstep(0.0, 0.22, gDx);
-  alpha *= uDim;
-  vColor = col;
-  vAlpha = alpha;
+  float t = fract(aSeed.x + uTime * (0.22 + 0.3 * aSeed.w) * uMotion);
+  float d = t * 2.2;
+  // a flat sheet of air from the concentrator nozzle
+  vec3 lam = vec3(d, (aSeed.z - 0.5) * 0.08 * (1.0 + 2.2 * t), (aSeed.y - 0.5) * 0.3 * (1.0 + 1.4 * t));
+  // three coils for curl and volume
+  float k = floor(aSeed.y * 3.0);
+  float a = k * TAU / 3.0 + d * 5.2 - uTime * 1.4 * uMotion;
+  float R = 0.05 + 0.24 * smoothstep(0.0, 0.55, t);
+  vec3 spi = vec3(d, R * cos(a) + (aSeed.z - 0.5) * 0.035, R * sin(a) + (fract(aSeed.y * 3.0) - 0.5) * 0.035);
+  vec3 p = mix(lam, spi, uSpiral);
+  // hot, turbulent air (frizz)
+  float tt = uTime * uMotion;
+  p.y += (sin(d * 9.0 + aSeed.y * 40.0 + tt * 3.1) + 0.6 * sin(d * 19.0 + aSeed.z * 33.0 - tt * 2.3)) * 0.13 * uTurb * t;
+  p.z += (cos(d * 7.0 + aSeed.z * 35.0 + tt * 2.7) + 0.5 * sin(d * 15.0 + aSeed.w * 21.0)) * 0.14 * uTurb * t;
+  p.x += uMouth;
+  vec4 mv = modelViewMatrix * vec4(p, 1.0);
+  gl_Position = projectionMatrix * mv;
+  gl_PointSize = uPx * (2.2 + 3.6 * aSeed.w) * (1.0 + 1.4 * t) * (7.0 / -mv.z);
+  vAlpha = uAir * smoothstep(0.0, 0.05, t) * (1.0 - smoothstep(0.55, 1.0, t)) * 0.85 * uDim;
+  vec3 cool = vec3(0.9, 0.84, 0.72);
+  vAlpha *= mix(0.55, 1.0, uHeat);
+  vec3 warm = mix(vec3(1.0, 0.82, 0.5), vec3(1.0, 0.55, 0.22), t * 0.7);
+  vColor = mix(cool, warm, uHeat);
 }
 `;
 
-const STRAND_FRAG = /* glsl */ `
+const DOT_FRAG = /* glsl */ `
+varying float vAlpha;
 varying vec3 vColor;
-varying float vAlpha;
-varying float vSide;
-varying float vW;
-varying float vWg;
 void main() {
-  float d = abs(vSide) * vWg * 0.5;
-  float cov = clamp(vW * 0.5 + 0.5 - d, 0.0, 1.0) * min(vW, 1.0);
-  float a = vAlpha * cov;
-  if (a < 0.002) discard;
-  gl_FragColor = vec4(vColor, a);
-}
-`;
-
-const CLIP_VERT = /* glsl */ `
-attribute vec4 aSeed;
-uniform float uCut;
-uniform float uPx;
-uniform float uDim;
-uniform float uYc;
-varying float vAlpha;
-varying float vAng;
-void main() {
-  float x = mix(-1.3, 1.35, aSeed.x);
-  float y0 = uYc - 0.04 - aSeed.y * 1.25;
-  float blade = mix(-1.75, 1.75, uCut);
-  float dx = blade - x;
-  float on = step(0.0, dx) * step(0.0005, uCut) * step(uCut, 0.9995);
-  float drop = dx * dx * 4.5;
-  vec3 p = vec3(x + (aSeed.z - 0.5) * drop * 0.6, y0 - drop, (aSeed.w - 0.5) * 0.4 + drop * 0.1);
-  gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
-  gl_PointSize = uPx * (7.0 + 6.0 * aSeed.z);
-  vAng = aSeed.w * 3.14159 + drop * 2.0;
-  vAlpha = on * (1.0 - smoothstep(0.7, 1.8, drop)) * smoothstep(0.0, 0.05, dx) * 0.85 * uDim;
-}
-`;
-
-const CLIP_FRAG = /* glsl */ `
-varying float vAlpha;
-varying float vAng;
-void main() {
-  vec2 p = gl_PointCoord - 0.5;
-  float c = cos(vAng);
-  float s = sin(vAng);
-  vec2 q = vec2(c * p.x - s * p.y, s * p.x + c * p.y);
-  float line = (1.0 - smoothstep(0.03, 0.08, abs(q.y))) * (1.0 - smoothstep(0.32, 0.45, abs(q.x)));
-  float a = vAlpha * line;
+  float d = length(gl_PointCoord - 0.5);
+  float a = vAlpha * (1.0 - smoothstep(0.12, 0.5, d));
   if (a < 0.003) discard;
-  gl_FragColor = vec4(0.95, 0.78, 0.45, a);
+  gl_FragColor = vec4(vColor, a);
 }
 `;
 
@@ -373,6 +263,7 @@ uniform float uPx;
 uniform float uDim;
 uniform float uMotion;
 varying float vAlpha;
+varying vec3 vColor;
 void main() {
   vec3 p = position;
   p.y = mod(p.y + 2.6 + uTime * 0.035 * (0.4 + aSeed.x) * uMotion, 5.2) - 2.6;
@@ -380,38 +271,41 @@ void main() {
   vec4 mv = modelViewMatrix * vec4(p, 1.0);
   gl_Position = projectionMatrix * mv;
   gl_PointSize = uPx * (1.2 + 2.4 * aSeed.z) * (6.0 / -mv.z);
-  vAlpha = (0.1 + 0.35 * aSeed.w) * (0.35 + 0.65 * uDim);
+  vAlpha = (0.08 + 0.3 * aSeed.w) * (0.35 + 0.65 * uDim);
+  vColor = vec3(0.92, 0.76, 0.45);
 }
 `;
 
-const DUST_FRAG = /* glsl */ `
-varying float vAlpha;
+const BAR_VERT = /* glsl */ `
+attribute vec3 aBar; // row, end (0..1), side (-1..1)
+uniform vec2 uRanges[13];
+uniform float uGrow;
+uniform float uTime;
+uniform float uMotion;
+varying float vEnd;
+varying float vSide;
 void main() {
-  float d = length(gl_PointCoord - 0.5);
-  float a = vAlpha * (1.0 - smoothstep(0.15, 0.5, d));
-  if (a < 0.003) discard;
-  gl_FragColor = vec4(0.92, 0.76, 0.45, a);
-}
-`;
-
-const BLADE_VERT = /* glsl */ `
-uniform float uCut;
-uniform float uYc;
-varying float vU;
-void main() {
-  float blade = mix(-1.75, 1.75, uCut);
-  vec3 p = vec3(mix(-1.75, blade, position.x), uYc + position.y * 0.0045, 0.05);
-  vU = position.x;
+  int row = int(aBar.x + 0.5);
+  vec2 r = uRanges[row];
+  float g = clamp(uGrow * 1.6 - aBar.x / 12.0 * 0.6, 0.0, 1.0);
+  float x = mix(r.x, mix(r.x, r.y, g), aBar.y);
+  float y = mix(1.2, -1.2, aBar.x / 12.0) + sin(x * 3.0 + uTime * 0.6 * uMotion + aBar.x) * 0.006;
+  vec3 p = vec3(x, y + aBar.z * 0.016, 0.0);
+  vEnd = aBar.y;
+  vSide = aBar.z;
   gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
 }
 `;
 
-const BLADE_FRAG = /* glsl */ `
+const BAR_FRAG = /* glsl */ `
 uniform float uAlpha;
-varying float vU;
+varying float vEnd;
+varying float vSide;
 void main() {
-  vec3 col = mix(vec3(0.85, 0.64, 0.3), vec3(1.0, 0.97, 0.9), pow(vU, 8.0));
-  gl_FragColor = vec4(col, uAlpha * (0.15 + 0.85 * pow(vU, 2.5)));
+  vec3 col = mix(vec3(0.72, 0.53, 0.25), vec3(1.0, 0.9, 0.66), vEnd);
+  float core = 1.0 - smoothstep(0.2, 1.0, abs(vSide));
+  float a = uAlpha * (0.35 + 0.65 * core) * (0.55 + 0.45 * vEnd);
+  gl_FragColor = vec4(col, a);
 }
 `;
 
@@ -429,6 +323,25 @@ void main() {
 }
 `;
 
+const GLOW_VERT = /* glsl */ `
+varying vec2 vUv;
+void main() {
+  vUv = uv;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}
+`;
+
+const GLOW_FRAG = /* glsl */ `
+uniform vec3 uColor;
+uniform float uAlpha;
+varying vec2 vUv;
+void main() {
+  float d = length((vUv - 0.5) * vec2(1.0, 2.6));
+  float a = uAlpha * exp(-d * d * 9.0);
+  gl_FragColor = vec4(uColor, a);
+}
+`;
+
 /* ------------------------------------------------------------------ */
 /* Helpers                                                             */
 /* ------------------------------------------------------------------ */
@@ -439,7 +352,7 @@ const smooth = (a, b, v) => {
   return x * x * (3 - 2 * x);
 };
 
-// Deterministic PRNG so the sculpture looks the same on every visit.
+// Deterministic PRNG so the scene looks the same on every visit.
 function mulberry32(seed) {
   let a = seed >>> 0;
   return () => {
@@ -467,8 +380,7 @@ function readRanges() {
     });
     if (nums.length) ranges.push([Math.min(...nums), Math.max(...nums)]);
   }
-  if (ranges.length < 13) return DEFAULT_RANGES;
-  return ranges;
+  return ranges.length < 13 ? DEFAULT_RANGES : ranges;
 }
 
 const priceToX = (p) => -1.55 + (Math.min(p, 600) / 600) * 3.1;
@@ -477,25 +389,346 @@ function lineMaterial(color) {
   return new ShaderMaterial({
     vertexShader: LINE_VERT,
     fragmentShader: LINE_FRAG,
-    uniforms: { uColor: { value: color }, uAlpha: { value: 0 } },
+    uniforms: { uColor: { value: new Color(...color) }, uAlpha: { value: 0 } },
     transparent: true,
-    depthTest: false,
     depthWrite: false,
     blending: AdditiveBlending,
   });
 }
 
-function circleGeometry(radius, segments, plane, from = 0, to = Math.PI * 2) {
-  const pts = new Float32Array((segments + 1) * 3);
-  for (let i = 0; i <= segments; i++) {
-    const a = from + ((to - from) * i) / segments;
+function geometryFrom(points) {
+  const g = new BufferGeometry();
+  g.setAttribute("position", new BufferAttribute(new Float32Array(points.flat()), 3));
+  return g;
+}
+
+function circlePoints(radius, segments, plane) {
+  const pts = [];
+  for (let i = 0; i < segments; i++) {
+    const a = (i / segments) * Math.PI * 2;
     const x = Math.cos(a) * radius;
     const y = Math.sin(a) * radius;
-    if (plane === "xz") pts.set([x, 0, y], i * 3);
-    else pts.set([x, y, 0], i * 3);
+    pts.push(plane === "xz" ? [x, 0, y] : [x, y, 0]);
   }
-  const g = new BufferGeometry();
-  g.setAttribute("position", new BufferAttribute(pts, 3));
+  return pts;
+}
+
+function roundedRectPoints(w, h, r, segs = 6) {
+  const pts = [];
+  const corners = [
+    [w / 2 - r, h / 2 - r, 0],
+    [-w / 2 + r, h / 2 - r, Math.PI / 2],
+    [-w / 2 + r, -h / 2 + r, Math.PI],
+    [w / 2 - r, -h / 2 + r, (Math.PI * 3) / 2],
+  ];
+  for (const [cx, cy, a0] of corners) {
+    for (let i = 0; i <= segs; i++) {
+      const a = a0 + (i / segs) * (Math.PI / 2);
+      pts.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r, 0]);
+    }
+  }
+  return pts;
+}
+
+const v2 = (pts) => pts.map(([r, h]) => new Vector2(r, h));
+
+/* Lathe around the X axis (three's lathe turns around Y). */
+function latheX(profile, segments = 48) {
+  const g = new LatheGeometry(v2(profile), segments);
+  g.rotateZ(-Math.PI / 2);
+  return g;
+}
+
+function extrude(shape, depth, bevel = 0.006, curveSegments = 10) {
+  const g = new ExtrudeGeometry(shape, {
+    depth,
+    bevelEnabled: bevel > 0,
+    bevelThickness: bevel,
+    bevelSize: bevel,
+    bevelSegments: 2,
+    curveSegments,
+  });
+  g.translate(0, 0, -depth / 2);
+  return g;
+}
+
+function ringX(radius, tube, x, scaleY = 1) {
+  const g = new TorusGeometry(radius, tube, 12, 64);
+  g.rotateY(Math.PI / 2);
+  g.scale(1, scaleY, 1);
+  g.translate(x, 0, 0);
+  return g;
+}
+
+function mesh(geo, mat, parent, pos, rot) {
+  const m = new Mesh(geo, mat);
+  if (pos) m.position.set(...pos);
+  if (rot) m.rotation.set(...rot);
+  parent.add(m);
+  return m;
+}
+
+/* ------------------------------------------------------------------ */
+/* Materials                                                           */
+/* ------------------------------------------------------------------ */
+
+function makeMaterials(lite) {
+  const M = lite ? MeshStandardMaterial : MeshPhysicalMaterial;
+  const gloss = lite ? {} : { clearcoat: 1, clearcoatRoughness: 0.07 };
+  return {
+    gold: new M({ color: new Color("#e8c47e"), metalness: 1, roughness: 0.2 }),
+    goldBrushed: new M({ color: new Color("#d6b06a"), metalness: 1, roughness: 0.36 }),
+    blackChrome: new M({ color: new Color("#4a443c"), metalness: 1, roughness: 0.22 }),
+    black: new M({ color: new Color("#0b0a09"), metalness: 0, roughness: 0.3, ...gloss }),
+    satin: new M({ color: new Color("#100e0c"), metalness: 0, roughness: 0.5, ...(lite ? {} : { clearcoat: 0.35, clearcoatRoughness: 0.3 }) }),
+    rubber: new M({ color: new Color("#0a0908"), metalness: 0, roughness: 0.75 }),
+  };
+}
+
+/* A dark studio with a few soft boxes, used only for reflections. */
+function studioEnvironment(renderer) {
+  const env = new Scene();
+  const room = new Mesh(new BoxGeometry(12, 8, 12), new MeshBasicMaterial({ color: new Color(0.012, 0.01, 0.008), side: BackSide }));
+  env.add(room);
+  const panel = (w, h, color, k, pos, look) => {
+    const m = new Mesh(new PlaneGeometry(w, h), new MeshBasicMaterial({ color: new Color(...color).multiplyScalar(k), side: DoubleSide }));
+    m.position.set(...pos);
+    m.lookAt(new Vector3(...look));
+    env.add(m);
+  };
+  panel(6, 2.2, [1, 0.95, 0.88], 3.2, [0, 3.6, 1.5], [0, 0, 0]); // overhead soft box
+  panel(1.0, 5.5, [1, 0.98, 0.94], 5.0, [-4.5, 0.6, 2.5], [0, 0, 0]); // left strip
+  panel(1.0, 5.5, [1, 0.8, 0.5], 4.2, [4.6, 0.2, 0.5], [0, 0, 0]); // right strip, warm
+  panel(4, 1.2, [1, 0.86, 0.62], 1.4, [0, -3.2, 3], [0, 0, 0]); // low warm bounce
+  panel(3, 3, [1, 0.9, 0.75], 1.1, [0, 0.5, 5.5], [0, 0, 0]); // behind the camera
+  const pmrem = new PMREMGenerator(renderer);
+  const rt = pmrem.fromScene(env, 0.035);
+  pmrem.dispose();
+  env.traverse((o) => {
+    if (o.geometry) o.geometry.dispose();
+    if (o.material) o.material.dispose();
+  });
+  return rt.texture;
+}
+
+/* ------------------------------------------------------------------ */
+/* The tools                                                           */
+/* ------------------------------------------------------------------ */
+
+function buildDryer(M) {
+  const g = new Group();
+  // barrel, rear to front along +X
+  mesh(latheX([
+    [0.001, -0.985], [0.16, -0.982], [0.3, -0.968], [0.39, -0.94], [0.44, -0.89], [0.455, -0.8],
+    [0.455, -0.55], [0.447, -0.2], [0.432, 0.12], [0.41, 0.38], [0.385, 0.55], [0.37, 0.62], [0.001, 0.625],
+  ], 56), M.black, g);
+  // concentrator nozzle: round where it meets the barrel, flat at the mouth
+  const flatten = (geo) => {
+    const p = geo.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const f = smooth(0.66, 1.16, p.getX(i));
+      p.setY(i, p.getY(i) * (1 - 0.68 * f));
+      p.setZ(i, p.getZ(i) * (1 + 0.28 * f));
+    }
+    geo.computeVertexNormals();
+    return geo;
+  };
+  mesh(flatten(latheX([
+    [0.335, 0.6], [0.336, 0.7], [0.318, 0.8], [0.28, 0.95], [0.245, 1.1], [0.236, 1.18], [0.2, 1.185], [0.19, 1.1],
+  ], 56)), M.satin, g);
+  mesh(flatten(latheX([[0.244, 1.16], [0.24, 1.205], [0.196, 1.205]], 56)), M.gold, g);
+  // gold bands and the rear grille
+  mesh(ringX(0.372, 0.022, 0.62), M.gold, g);
+  mesh(ringX(0.452, 0.016, -0.86), M.gold, g);
+  for (const r of [0.1, 0.19, 0.28, 0.36]) mesh(ringX(r, 0.011, -0.988), M.goldBrushed, g);
+  const cap = mesh(new SphereGeometry(0.055, 20, 12), M.gold, g, [-0.99, 0, 0]);
+  cap.scale.set(0.45, 1, 1);
+  // handle, angled back, with two switches, a hanging loop and the cable
+  const handle = new Group();
+  handle.position.set(-0.28, -0.74, 0);
+  handle.rotation.z = -0.24;
+  g.add(handle);
+  const grip = mesh(new CapsuleGeometry(0.148, 0.86, 8, 24), M.black, handle);
+  grip.scale.set(1, 1, 0.8);
+  mesh(new BoxGeometry(0.04, 0.13, 0.08), M.gold, handle, [0.145, 0.2, 0]);
+  mesh(new BoxGeometry(0.04, 0.09, 0.08), M.goldBrushed, handle, [0.14, 0.02, 0]);
+  mesh(new CylinderGeometry(0.151, 0.151, 0.018, 32), M.gold, handle, [0, 0.36, 0]).scale.set(1, 1, 0.8);
+  mesh(new TorusGeometry(0.06, 0.012, 10, 32), M.gold, handle, [0, -0.64, 0]);
+  mesh(new CylinderGeometry(0.05, 0.07, 0.14, 20), M.rubber, handle, [0.02, -0.6, 0], [0, 0, 0.1]);
+  const cable = new CatmullRomCurve3([
+    new Vector3(0.03, -0.66, 0), new Vector3(0.05, -0.86, 0.05), new Vector3(0.24, -1.04, 0.14),
+    new Vector3(0.55, -1.08, 0.08), new Vector3(0.86, -0.98, -0.06), new Vector3(1.12, -1.02, -0.12),
+  ]);
+  mesh(new TubeGeometry(cable, 60, 0.034, 10, false), M.rubber, handle);
+  g.userData.mouth = 1.2;
+  return g;
+}
+
+function bladeShape(s) {
+  // s = 1: blade below the axis, ring above (thumb half); s = -1 mirrors it
+  const sh = new Shape();
+  sh.moveTo(-0.1, 0.012 * s);
+  sh.lineTo(1.18, 0.002 * s);
+  sh.quadraticCurveTo(0.98, -0.045 * s, 0.62, -0.074 * s);
+  sh.quadraticCurveTo(0.22, -0.1 * s, -0.08, -0.095 * s);
+  sh.quadraticCurveTo(-0.16, -0.05 * s, -0.1, 0.012 * s);
+  return sh;
+}
+
+function buildScissorHalf(M, s) {
+  const g = new Group();
+  mesh(extrude(bladeShape(s), 0.026, 0.006), M.gold, g);
+  const shank = new CatmullRomCurve3([
+    new Vector3(-0.04, -0.03 * s, 0), new Vector3(-0.25, 0.04 * s, 0),
+    new Vector3(-0.45, 0.12 * s, 0), new Vector3(-0.61, 0.185 * s, 0),
+  ]);
+  mesh(new TubeGeometry(shank, 24, 0.036, 12, false), M.gold, g);
+  const ring = mesh(new TorusGeometry(0.152, 0.032, 14, 56), M.gold, g, [-0.78, 0.2 * s, 0]);
+  ring.scale.set(1.2, 1, 1);
+  mesh(new CylinderGeometry(0.075, 0.075, 0.03, 32), M.gold, g, [0, 0, 0], [Math.PI / 2, 0, 0]);
+  if (s < 0) {
+    // finger rest on the lower ring
+    const tang = new CatmullRomCurve3([
+      new Vector3(-0.86, -0.34, 0), new Vector3(-0.98, -0.44, 0), new Vector3(-1.1, -0.45, 0), new Vector3(-1.16, -0.4, 0),
+    ]);
+    mesh(new TubeGeometry(tang, 20, 0.02, 10, false), M.gold, g);
+    mesh(new SphereGeometry(0.03, 14, 10), M.gold, g, [-1.16, -0.4, 0]);
+  }
+  return g;
+}
+
+function buildScissors(M) {
+  const g = new Group();
+  const a = buildScissorHalf(M, 1);
+  const b = buildScissorHalf(M, -1);
+  a.position.z = 0.022;
+  b.position.z = -0.022;
+  g.add(a, b);
+  // pivot screw
+  mesh(new CylinderGeometry(0.042, 0.042, 0.1, 28), M.blackChrome, g, [0, 0, 0], [Math.PI / 2, 0, 0]);
+  mesh(new BoxGeometry(0.07, 0.012, 0.012), M.gold, g, [0, 0, 0.051]);
+  g.userData.halves = [a, b];
+  return g;
+}
+
+function combShape(len, spineH, teeth) {
+  // teeth: array of [fromX, toX, count, toothLength]
+  const sh = new Shape();
+  const x0 = -len / 2;
+  const x1 = len / 2;
+  sh.moveTo(x1, 0);
+  sh.lineTo(x1, spineH - 0.03);
+  sh.quadraticCurveTo(x1, spineH, x1 - 0.04, spineH);
+  sh.lineTo(x0 + 0.04, spineH);
+  sh.quadraticCurveTo(x0, spineH, x0, spineH - 0.03);
+  sh.lineTo(x0, 0);
+  // teeth, left to right along the bottom edge
+  for (const [from, to, count, h] of teeth) {
+    const pitch = (to - from) / count;
+    const w = pitch * 0.55;
+    for (let i = 0; i < count; i++) {
+      const xl = from + i * pitch + (pitch - w) / 2;
+      const xr = xl + w;
+      sh.lineTo(xl, 0);
+      sh.lineTo(xl + w * 0.12, -h);
+      sh.quadraticCurveTo((xl + xr) / 2, -h - w * 0.35, xr - w * 0.12, -h);
+      sh.lineTo(xr, 0);
+    }
+  }
+  sh.lineTo(x1, 0);
+  return sh;
+}
+
+function buildComb(M) {
+  const g = new Group();
+  const shape = combShape(1.9, 0.11, [
+    [-0.93, -0.02, 13, 0.16],
+    [-0.02, 0.93, 26, 0.13],
+  ]);
+  mesh(extrude(shape, 0.028, 0.005, 4), M.black, g);
+  // a gold inlay along the spine
+  mesh(new BoxGeometry(1.6, 0.012, 0.034), M.gold, g, [0, 0.07, 0]);
+  return g;
+}
+
+function buildTailComb(M) {
+  const g = new Group();
+  const head = combShape(0.74, 0.1, [[-0.35, 0.35, 22, 0.12]]);
+  mesh(extrude(head, 0.026, 0.005, 4), M.black, g, [0.37, 0, 0]);
+  mesh(new CylinderGeometry(0.03, 0.034, 0.1, 20), M.gold, g, [-0.03, 0.055, 0], [0, 0, Math.PI / 2]);
+  const tail = new CylinderGeometry(0.022, 0.003, 1.02, 16);
+  tail.rotateZ(Math.PI / 2);
+  mesh(tail, M.gold, g, [-0.59, 0.055, 0]);
+  return g;
+}
+
+function bladeTeethShape(depth, width, teeth, toothLen) {
+  // a clipper blade in the XY plane: x forward, y across
+  const sh = new Shape();
+  sh.moveTo(0, -width / 2);
+  sh.lineTo(depth, -width / 2);
+  const pitch = width / teeth;
+  for (let i = 0; i < teeth; i++) {
+    const y0 = -width / 2 + i * pitch;
+    sh.lineTo(depth, y0 + pitch * 0.15);
+    sh.lineTo(depth + toothLen, y0 + pitch * 0.32);
+    sh.lineTo(depth + toothLen, y0 + pitch * 0.68);
+    sh.lineTo(depth, y0 + pitch * 0.85);
+  }
+  sh.lineTo(depth, width / 2);
+  sh.lineTo(0, width / 2);
+  sh.lineTo(0, -width / 2);
+  return sh;
+}
+
+function buildClippers(M) {
+  const g = new Group();
+  const body = latheX([
+    [0.001, -0.95], [0.09, -0.945], [0.14, -0.91], [0.163, -0.82], [0.172, -0.5], [0.182, -0.1],
+    [0.198, 0.2], [0.212, 0.42], [0.208, 0.5], [0.18, 0.555], [0.001, 0.56],
+  ], 48);
+  body.scale(1, 0.74, 1);
+  mesh(body, M.black, g);
+  mesh(ringX(0.214, 0.012, 0.4, 0.74), M.gold, g);
+  for (const x of [-0.62, -0.56, -0.5]) mesh(ringX(0.172, 0.008, x, 0.74), M.goldBrushed, g);
+  // fixed blade (gold) and the moving cutter (black chrome)
+  const fixed = extrude(bladeTeethShape(0.13, 0.46, 22, 0.055), 0.018, 0.003, 2);
+  fixed.rotateX(Math.PI / 2);
+  mesh(fixed, M.gold, g, [0.5, -0.02, 0]);
+  const cutterGeo = extrude(bladeTeethShape(0.1, 0.4, 19, 0.04), 0.014, 0.003, 2);
+  cutterGeo.rotateX(Math.PI / 2);
+  const cutter = mesh(cutterGeo, M.blackChrome, g, [0.52, 0.006, 0]);
+  // power switch, taper lever, charging port
+  mesh(new BoxGeometry(0.16, 0.03, 0.06), M.gold, g, [-0.05, 0.135, 0]);
+  mesh(new BoxGeometry(0.05, 0.05, 0.03), M.satin, g, [0.3, 0.0, 0.205], [0, 0, 0.3]);
+  mesh(new CylinderGeometry(0.03, 0.03, 0.02, 16), M.gold, g, [-0.955, 0, 0], [0, 0, Math.PI / 2]);
+  g.userData.cutter = cutter;
+  return g;
+}
+
+const SHADES = ["#f3e2b6", "#e4c27f", "#cfa055", "#b47d3c", "#91592b", "#6d3d20", "#53301a", "#3a2214", "#261710"];
+
+function buildShadeFan(M, lite) {
+  const g = new Group();
+  const card = new Shape();
+  const L = 1.15;
+  const W = 0.15;
+  card.moveTo(0, -W / 2);
+  card.lineTo(L - W / 2, -W / 2);
+  card.quadraticCurveTo(L, -W / 2, L, 0);
+  card.quadraticCurveTo(L, W / 2, L - W / 2, W / 2);
+  card.lineTo(0, W / 2);
+  card.quadraticCurveTo(-W / 2, W / 2, -W / 2, 0);
+  card.quadraticCurveTo(-W / 2, -W / 2, 0, -W / 2);
+  const geo = extrude(card, 0.012, 0.002, 8);
+  const cards = SHADES.map((hex, i) => {
+    const Mat = lite ? MeshStandardMaterial : MeshPhysicalMaterial;
+    const mat = new Mat({ color: new Color(hex), metalness: 0.15, roughness: 0.45, ...(lite ? {} : { sheen: 0.6, sheenColor: new Color("#f4d8a0"), sheenRoughness: 0.4 }) });
+    const m = mesh(geo, mat, g, [0, 0, (i - 4) * 0.016]);
+    return m;
+  });
+  mesh(new CylinderGeometry(0.045, 0.045, 0.18, 24), M.gold, g, [0, 0, 0], [Math.PI / 2, 0, 0]);
+  g.userData.cards = cards;
   return g;
 }
 
@@ -524,159 +757,160 @@ export function startScene(options = {}) {
   const lowPower =
     (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4) ||
     (navigator.deviceMemory && navigator.deviceMemory <= 4);
-  const STRANDS = narrowQuery.matches || lowPower ? 104 : 156; // multiples of 13 (menu rows)
-  const SEGS = narrowQuery.matches || lowPower ? 56 : 72;
+  const lite = !!(narrowQuery.matches || lowPower);
 
   let pxRatio = Math.min(window.devicePixelRatio || 1, narrowQuery.matches ? 1.5 : 2);
   renderer.setPixelRatio(pxRatio);
   renderer.setClearColor(0x000000, 0);
+  renderer.toneMapping = ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1;
 
   const scene = new Scene();
+  scene.environment = studioEnvironment(renderer);
+  scene.environmentIntensity = 0.95;
   const camera = new PerspectiveCamera(32, 1, 0.1, 50);
   camera.position.set(0, 0, 7.2);
 
-  const group = new Group();
-  scene.add(group);
+  const key = new DirectionalLight(0xfff1dc, 1.4);
+  key.position.set(-3, 4, 5);
+  const rim = new DirectionalLight(0xe0b062, 2.6);
+  rim.position.set(4, 1.5, -3);
+  const fill = new DirectionalLight(0x9aa6b4, 0.25);
+  fill.position.set(2, -3, 2);
+  const sweepLight = new PointLight(0xffe6b5, 0, 4.5, 1.6);
+  scene.add(key, rim, fill, sweepLight);
 
-  /* strands ---------------------------------------------------------- */
-  const rand = mulberry32(20261215);
-  const vertsPerStrand = (SEGS + 1) * 2;
-  const pos = new Float32Array(STRANDS * vertsPerStrand * 3);
-  const seeds = new Float32Array(STRANDS * vertsPerStrand * 4);
-  const index = new Uint32Array(STRANDS * SEGS * 6);
-  let vi = 0;
-  let ii = 0;
-  for (let s = 0; s < STRANDS; s++) {
-    const seed = [(s + 0.5) / STRANDS, rand(), rand(), rand()];
-    const base = s * vertsPerStrand;
-    for (let i = 0; i <= SEGS; i++) {
-      const t = i / SEGS;
-      for (const side of [-1, 1]) {
-        pos.set([t, side, 0], vi * 3);
-        seeds.set(seed, vi * 4);
-        vi++;
-      }
-      if (i < SEGS) {
-        const a = base + i * 2;
-        index.set([a, a + 1, a + 2, a + 1, a + 3, a + 2], ii);
-        ii += 6;
-      }
-    }
+  const root = new Group();
+  scene.add(root);
+  const stage = new Group(); // the tools
+  root.add(stage);
+
+  const M = makeMaterials(lite);
+  const tools = {
+    D: buildDryer(M),
+    S: buildScissors(M),
+    C: buildComb(M),
+    T: buildTailComb(M),
+    B: buildClippers(M),
+    F: buildShadeFan(M, lite),
+  };
+  const holders = {};
+  for (const t of TOOLS) {
+    holders[t] = new Group();
+    holders[t].add(tools[t]);
+    stage.add(holders[t]);
   }
-  const strandGeo = new BufferGeometry();
-  strandGeo.setAttribute("position", new BufferAttribute(pos, 3));
-  strandGeo.setAttribute("aSeed", new BufferAttribute(seeds, 4));
-  strandGeo.setIndex(new BufferAttribute(index, 1));
+  const rand = mulberry32(20261215);
+  const phase = Object.fromEntries(TOOLS.map((t) => [t, rand() * Math.PI * 2]));
 
-  const ranges = readRanges().map(([lo, hi]) => new Vector2(priceToX(lo), priceToX(hi)));
   const uniforms = {
     uTime: { value: 0 },
     uMotion: { value: reduced ? 0 : 1 },
-    uRes: { value: new Vector2(1, 1) },
     uPx: { value: pxRatio },
-    uSegs: { value: SEGS },
-    uN: { value: STRANDS },
-    uFan: { value: 0 },
-    uScan: { value: 0 },
-    uCut: { value: 0 },
-    uCutLen: { value: CUT_LEN },
-    uDye: { value: 0 },
-    uCurl: { value: 0 },
-    uFrizz: { value: 0.7 },
-    uSheen: { value: 0 },
-    uLash: { value: 0 },
-    uLedger: { value: 0 },
-    uPin: { value: 0 },
-    uSplit: { value: 0 },
     uDim: { value: 1 },
-    uRanges: { value: ranges },
   };
-  const strands = new Mesh(
-    strandGeo,
-    new ShaderMaterial({
-      vertexShader: STRAND_VERT,
-      fragmentShader: STRAND_FRAG,
-      uniforms,
-      side: DoubleSide,
-      transparent: true,
-      depthTest: false,
-      depthWrite: false,
-      blending: AdditiveBlending,
-    })
-  );
-  strands.frustumCulled = false;
-  group.add(strands);
 
-  /* blade + clippings (cut) ----------------------------------------- */
-  const Y_CUT = 1.42 - 2.95 * 0.95 * CUT_LEN; // where the blade crosses the hanging strands
-  const bladeGeo = new BufferGeometry();
-  bladeGeo.setAttribute("position", new BufferAttribute(new Float32Array([0, -1, 0, 1, -1, 0, 0, 1, 0, 1, 1, 0]), 3));
-  bladeGeo.setIndex([0, 1, 2, 1, 3, 2]);
-  const bladeUniforms = { uCut: uniforms.uCut, uYc: { value: Y_CUT }, uAlpha: { value: 0 } };
-  const blade = new Mesh(
-    bladeGeo,
-    new ShaderMaterial({
-      vertexShader: BLADE_VERT,
-      fragmentShader: BLADE_FRAG,
-      uniforms: bladeUniforms,
-      side: DoubleSide,
-      transparent: true,
-      depthTest: false,
-      depthWrite: false,
-      blending: AdditiveBlending,
-    })
-  );
-  blade.frustumCulled = false;
-  group.add(blade);
+  /* airflow from the dryer nozzle ------------------------------------ */
+  const AIR = lite ? 900 : 1600;
+  const airSeed = new Float32Array(AIR * 4);
+  for (let i = 0; i < AIR; i++) airSeed.set([rand(), rand(), rand(), rand()], i * 4);
+  const airGeo = new BufferGeometry();
+  airGeo.setAttribute("position", new BufferAttribute(new Float32Array(AIR * 3), 3));
+  airGeo.setAttribute("aSeed", new BufferAttribute(airSeed, 4));
+  const airUniforms = {
+    ...uniforms,
+    uAir: { value: 0 },
+    uSpiral: { value: 0 },
+    uTurb: { value: 0 },
+    uHeat: { value: 0.5 },
+    uMouth: { value: tools.D.userData.mouth },
+  };
+  const air = new Points(airGeo, new ShaderMaterial({
+    vertexShader: AIR_VERT,
+    fragmentShader: DOT_FRAG,
+    uniforms: airUniforms,
+    transparent: true,
+    depthWrite: false,
+    blending: AdditiveBlending,
+  }));
+  air.frustumCulled = false;
+  tools.D.add(air);
+  // warm glow in the nozzle mouth
+  const glowMat = new ShaderMaterial({
+    vertexShader: GLOW_VERT,
+    fragmentShader: GLOW_FRAG,
+    uniforms: { uColor: { value: new Color(1, 0.62, 0.28) }, uAlpha: { value: 0 } },
+    transparent: true,
+    depthWrite: false,
+    blending: AdditiveBlending,
+    side: DoubleSide,
+  });
+  const glow = mesh(new PlaneGeometry(0.9, 0.5), glowMat, tools.D, [1.21, 0, 0], [0, Math.PI / 2, 0]);
+  glow.scale.set(0.7, 1, 1);
 
-  const CLIPS = STRANDS * 2;
-  const clipPos = new Float32Array(CLIPS * 3);
-  const clipSeed = new Float32Array(CLIPS * 4);
-  for (let i = 0; i < CLIPS; i++) clipSeed.set([rand(), rand(), rand(), rand()], i * 4);
-  const clipGeo = new BufferGeometry();
-  clipGeo.setAttribute("position", new BufferAttribute(clipPos, 3));
-  clipGeo.setAttribute("aSeed", new BufferAttribute(clipSeed, 4));
-  const clips = new Points(
-    clipGeo,
-    new ShaderMaterial({
-      vertexShader: CLIP_VERT,
-      fragmentShader: CLIP_FRAG,
-      uniforms: { uCut: uniforms.uCut, uPx: uniforms.uPx, uDim: uniforms.uDim, uYc: bladeUniforms.uYc },
-      transparent: true,
-      depthTest: false,
-      depthWrite: false,
-      blending: AdditiveBlending,
-    })
-  );
-  clips.frustumCulled = false;
-  group.add(clips);
-
-  /* rings: scan arc (consult), iris (beauty), ripples (visit) -------- */
-  const scanMat = lineMaterial([1.0, 0.93, 0.78]);
-  const scanArc = new Line(circleGeometry(1, 72, "xy", -Math.PI / 2 - 1.42, -Math.PI / 2 + 1.42), scanMat);
-  scanArc.position.set(0, 1.05, 0);
-  scanArc.frustumCulled = false;
-  group.add(scanArc);
-
+  /* tray (consult), baseline ruler (compare), ripples (visit) ---------- */
   const gold = [0.95, 0.76, 0.42];
-  const irisMat = lineMaterial(gold);
-  const iris = new LineLoop(circleGeometry(0.21, 64, "xy"), irisMat);
-  iris.position.set(0, 0.02, 0.3);
-  const pupil = new LineLoop(circleGeometry(0.075, 40, "xy"), irisMat);
-  pupil.position.copy(iris.position);
-  group.add(iris, pupil);
+  const trayMat = lineMaterial(gold);
+  const tray = new LineLoop(geometryFrom(roundedRectPoints(2.75, 2.95, 0.16)), trayMat);
+  tray.position.set(0.02, -0.02, -0.12);
+  stage.add(tray);
+  const trayInner = new LineLoop(geometryFrom(roundedRectPoints(2.6, 2.8, 0.12)), trayMat);
+  trayInner.position.copy(tray.position);
+  stage.add(trayInner);
+
+  const rulerPts = [[-1.5, 0, 0], [1.5, 0, 0]];
+  for (let i = 0; i <= 30; i++) {
+    const x = -1.5 + i * 0.1;
+    const h = i % 5 === 0 ? 0.1 : 0.045;
+    rulerPts.push([x, 0, 0], [x, -h, 0]);
+  }
+  const rulerMat = lineMaterial(gold);
+  const ruler = new LineSegments(geometryFrom(rulerPts), rulerMat);
+  ruler.position.set(0, -1.02, 0);
+  stage.add(ruler);
+
+  // hygiene: a ring the light runs around
+  const sealMat = lineMaterial(gold);
+  const seal = new LineLoop(geometryFrom(circlePoints(1.62, 120, "xy")), sealMat);
+  seal.position.z = -0.05;
+  stage.add(seal);
 
   const rippleMats = [lineMaterial(gold), lineMaterial(gold)];
   const ripples = rippleMats.map((m) => {
-    const r = new LineLoop(circleGeometry(1, 72, "xz"), m);
-    r.position.set(0, -1.3, 0);
-    r.frustumCulled = false;
-    group.add(r);
+    const r = new LineLoop(geometryFrom(circlePoints(1, 72, "xz")), m);
+    r.position.set(0, -0.86, 0.1);
+    stage.add(r);
     return r;
   });
 
-  /* dust --------------------------------------------------------------- */
-  const DUST = narrowQuery.matches ? 120 : 240;
+  /* price ledger (menu) ------------------------------------------------- */
+  const ranges = readRanges().map(([lo, hi]) => new Vector2(priceToX(lo), priceToX(hi)));
+  const barAttr = [];
+  const barIndex = [];
+  for (let row = 0; row < 13; row++) {
+    const b = row * 4;
+    barAttr.push([row, 0, -1], [row, 1, -1], [row, 0, 1], [row, 1, 1]);
+    barIndex.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
+  }
+  const barGeo = new BufferGeometry();
+  barGeo.setAttribute("position", new BufferAttribute(new Float32Array(13 * 4 * 3), 3));
+  barGeo.setAttribute("aBar", new BufferAttribute(new Float32Array(barAttr.flat()), 3));
+  barGeo.setIndex(barIndex);
+  const barUniforms = { ...uniforms, uRanges: { value: ranges }, uGrow: { value: 0 }, uAlpha: { value: 0 } };
+  const bars = new Mesh(barGeo, new ShaderMaterial({
+    vertexShader: BAR_VERT,
+    fragmentShader: BAR_FRAG,
+    uniforms: barUniforms,
+    transparent: true,
+    depthWrite: false,
+    blending: AdditiveBlending,
+    side: DoubleSide,
+  }));
+  bars.frustumCulled = false;
+  root.add(bars);
+
+  /* dust ---------------------------------------------------------------- */
+  const DUST = lite ? 120 : 220;
   const dustPos = new Float32Array(DUST * 3);
   const dustSeed = new Float32Array(DUST * 4);
   for (let i = 0; i < DUST; i++) {
@@ -686,18 +920,14 @@ export function startScene(options = {}) {
   const dustGeo = new BufferGeometry();
   dustGeo.setAttribute("position", new BufferAttribute(dustPos, 3));
   dustGeo.setAttribute("aSeed", new BufferAttribute(dustSeed, 4));
-  const dust = new Points(
-    dustGeo,
-    new ShaderMaterial({
-      vertexShader: DUST_VERT,
-      fragmentShader: DUST_FRAG,
-      uniforms: { uTime: uniforms.uTime, uPx: uniforms.uPx, uDim: uniforms.uDim, uMotion: uniforms.uMotion },
-      transparent: true,
-      depthTest: false,
-      depthWrite: false,
-      blending: AdditiveBlending,
-    })
-  );
+  const dust = new Points(dustGeo, new ShaderMaterial({
+    vertexShader: DUST_VERT,
+    fragmentShader: DOT_FRAG,
+    uniforms,
+    transparent: true,
+    depthWrite: false,
+    blending: AdditiveBlending,
+  }));
   dust.frustumCulled = false;
   scene.add(dust);
 
@@ -706,7 +936,7 @@ export function startScene(options = {}) {
   let height = 0;
   let keyframes = [];
   let forced = null;
-  const current = { ...BASE, ...PRESETS.arrive };
+  const current = { ...FLAT.arrive };
   let target = { ...current };
   const pointer = { x: 0, y: 0, tx: 0, ty: 0 };
 
@@ -723,10 +953,38 @@ export function startScene(options = {}) {
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
-    const buf = renderer.getDrawingBufferSize(new Vector2());
-    uniforms.uRes.value.copy(buf);
     computeKeyframes();
     dirty = true;
+  }
+
+  // The part of the screen a section's text leaves free for the tools.
+  const COLUMN = ".chapter-inner, .page-hero-inner, .prose, .compare-layout, .menu-head-inner, .visit-inner, .section-head";
+  function freeZone(el) {
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const header = document.querySelector(".site-header");
+    const z = { fl: 0.5, fr: 0.975, ft: header ? Math.min(0.2, header.getBoundingClientRect().bottom / vh + 0.01) : 0.08, fb: 0.98 };
+    const mark = el.querySelector(".wordmark");
+    if (mark) {
+      // hero: beside the wordmark (its glyphs, not its block boxes), above the intro text
+      const range = document.createRange();
+      const walk = document.createTreeWalker(mark, NodeFilter.SHOW_TEXT);
+      let right = 0;
+      for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+        if (!n.nodeValue.trim()) continue;
+        range.selectNodeContents(n);
+        for (const rect of range.getClientRects()) right = Math.max(right, rect.right);
+      }
+      z.fl = Math.min(0.72, (right || mark.getBoundingClientRect().right) / vw);
+      const cue = el.querySelector(".scroll-cue");
+      if (cue && cue.offsetWidth) z.fr = Math.max(z.fl + 0.2, Math.min(0.975, cue.getBoundingClientRect().left / vw - 0.012));
+      const grid = el.querySelector(".hero-grid");
+      if (grid) z.fb = Math.max(z.ft + 0.25, (grid.getBoundingClientRect().top - el.getBoundingClientRect().top) / vh - 0.02);
+      return z;
+    }
+    const col = el.querySelector(COLUMN);
+    if (col) z.fl = Math.min(0.75, col.getBoundingClientRect().right / vw);
+    return z;
   }
 
   function computeKeyframes() {
@@ -737,7 +995,8 @@ export function startScene(options = {}) {
         const r = el.getBoundingClientRect();
         const top = r.top + sy;
         const y = Math.max(0, top + Math.min(r.height, vh) * 0.5 - vh * 0.5);
-        return { y, name: el.dataset.stage, p: { ...BASE, ...(PRESETS[el.dataset.stage] || {}) } };
+        const base = FLAT[el.dataset.stage] || FLAT.arrive;
+        return { y, name: el.dataset.stage, p: { ...base, ...freeZone(el) } };
       })
       .sort((a, b) => a.y - b.y);
     dirty = true;
@@ -745,7 +1004,7 @@ export function startScene(options = {}) {
 
   function targetAt(scrollY) {
     if (forced) return forced;
-    if (!keyframes.length) return { ...BASE, ...PRESETS.arrive };
+    if (!keyframes.length) return FLAT.arrive;
     if (scrollY <= keyframes[0].y) return keyframes[0].p;
     for (let i = 0; i < keyframes.length - 1; i++) {
       const a = keyframes[i];
@@ -759,48 +1018,107 @@ export function startScene(options = {}) {
     return keyframes[keyframes.length - 1].p;
   }
 
-  function applyUniforms(p, t) {
-    // The consult fan closes before the blade starts, so the cut reads clearly.
-    uniforms.uFan.value = clamp01(p.fan * 2 - 1);
-    uniforms.uScan.value = p.scan;
-    uniforms.uCut.value = clamp01(p.cut * 2 - 1);
-    uniforms.uDye.value = p.dye;
-    uniforms.uCurl.value = p.curl;
-    uniforms.uFrizz.value = p.frizz;
-    uniforms.uSheen.value = p.sheen;
-    uniforms.uLash.value = p.lash;
-    uniforms.uLedger.value = p.ledger;
-    uniforms.uPin.value = p.pin;
-    uniforms.uSplit.value = p.split;
+  const MAX_OPEN = 0.72; // radians between the blades when fully open
 
+  function apply(p, t) {
     const narrow = narrowQuery.matches;
     const dim = p.dim * (narrow ? p.mdim : 1);
     uniforms.uDim.value = dim;
+    renderer.toneMappingExposure = 0.25 + 0.8 * dim;
+    scene.environmentIntensity = 0.95 * (0.3 + 0.7 * dim);
+    key.intensity = 1.4 * dim;
+    rim.intensity = 2.6 * dim;
 
-    const cut = uniforms.uCut.value;
-    bladeUniforms.uAlpha.value = smooth(0, 0.04, cut) * (1 - smooth(0.96, 1, cut)) * dim;
+    // tools
+    for (const k of TOOLS) {
+      const h = holders[k];
+      const s = p[k + "s"];
+      h.visible = s > 0.004;
+      if (!h.visible) continue;
+      const bob = Math.sin(t * 0.7 + phase[k]) * 0.035 * p.idle;
+      const sway = Math.sin(t * 0.4 + phase[k]) * 0.07 * p.idle;
+      h.position.set(p[k + "x"], p[k + "y"] + bob, p[k + "z"]);
+      h.rotation.set(p[k + "rx"], p[k + "ry"] + sway, p[k + "rz"]);
+      h.scale.setScalar(s);
+    }
 
-    const ringPos = reduced ? 0.55 : (t * 0.16) % 1;
-    scanArc.scale.setScalar(Math.max(0.001, ringPos * 2.85 * 0.6));
-    scanMat.uniforms.uAlpha.value = p.scan * uniforms.uFan.value * Math.sin(Math.PI * ringPos) * 0.55 * dim;
-    irisMat.uniforms.uAlpha.value = p.lash * p.lash * 0.75 * dim;
-    ripples.forEach((r, i) => {
-      const ph = reduced ? 0.35 + i * 0.3 : (t * 0.3 + i * 0.5) % 1;
-      r.scale.setScalar(0.12 + ph * 0.95);
-      rippleMats[i].uniforms.uAlpha.value = p.pin * p.pin * (1 - ph) * 0.7 * dim;
+    // scissors: a set opening, plus snips that follow the scroll position
+    const snipWave = 0.5 - 0.5 * Math.cos(window.scrollY / 46);
+    const open = clamp01(p.open + p.snip * snipWave * 0.9) * MAX_OPEN;
+    const [ha, hb] = tools.S.userData.halves;
+    ha.rotation.z = -open / 2;
+    hb.rotation.z = open / 2;
+    // visit: the closed scissors turn slowly over the salon
+    tools.S.rotation.x = pinSpin;
+
+    // clippers buzz
+    const buzz = reduced ? 0 : p.buzz;
+    tools.B.userData.cutter.position.z = Math.sin(t * 170) * 0.012 * buzz;
+    tools.B.position.set(Math.sin(t * 97) * 0.004 * buzz, Math.cos(t * 131) * 0.004 * buzz, 0);
+
+    // comb glides through the dryer's air
+    tools.C.position.x = Math.sin(t * 0.8) * 0.22 * p.glide * (reduced ? 0 : 1);
+
+    // shade fan opens card by card
+    tools.F.userData.cards.forEach((c, i) => {
+      const f = clamp01(p.fan * 1.4 - (i / 8) * 0.4);
+      c.rotation.z = (i - 4) * 0.165 * f;
     });
 
-    // place the sculpture: beside the text on wide screens, centred on narrow ones
+    // airflow
+    airUniforms.uAir.value = p.air * (tools.D.parent.visible ? 1 : 0);
+    airUniforms.uSpiral.value = p.spiral;
+    airUniforms.uTurb.value = p.turb;
+    airUniforms.uHeat.value = p.heat;
+    glowMat.uniforms.uAlpha.value = p.air * (0.15 + 0.85 * p.heat) * 0.9 * dim;
+    glowMat.uniforms.uColor.value.setRGB(1, 0.62 + 0.3 * (1 - p.heat), 0.28 + 0.6 * (1 - p.heat));
+
+    // hygiene: a light passes around the tools while they turn
+    const sa = reduced ? 0.7 : t * 0.9;
+    sweepLight.position.set(Math.cos(sa) * 1.3 + root.position.x, Math.sin(sa) * 1.1 + root.position.y, 1.1);
+    sweepLight.intensity = p.sweep * 9 * dim;
+    stage.rotation.z = reduced ? 0 : p.spin * Math.sin(t * 0.3) * 0.35;
+
+    trayMat.uniforms.uAlpha.value = p.tray * 0.55 * dim;
+    sealMat.uniforms.uAlpha.value = p.sweep * 0.4 * dim;
+    rulerMat.uniforms.uAlpha.value = p.ruler * 0.6 * dim;
+    ripples.forEach((r, i) => {
+      const ph = reduced ? 0.35 + i * 0.3 : (t * 0.3 + i * 0.5) % 1;
+      r.scale.setScalar(0.12 + ph * 0.9);
+      rippleMats[i].uniforms.uAlpha.value = p.pin * p.pin * (1 - ph) * 0.7 * dim;
+    });
+    barUniforms.uGrow.value = p.ledger;
+    barUniforms.uAlpha.value = smooth(0, 0.4, p.ledger) * 0.95 * dim;
+    bars.visible = p.ledger > 0.002;
+
+    // place everything: beside the text on wide screens, above it on narrow ones
     const visH = 2 * camera.position.z * Math.tan((camera.fov * Math.PI) / 360);
     const visW = visH * camera.aspect;
-    // On narrow screens the sculpture sits in the upper part of the screen and
-    // the text panels scroll below it.
-    const scale = Math.min(1, visW / 3.4) * (narrow ? 0.92 : 1);
-    group.scale.setScalar(scale);
-    group.position.x = narrow ? 0 : p.x * (visW / 2);
-    group.position.y = narrow ? visH * 0.2 : 0;
-    group.rotation.y = p.rot + pointer.x * 0.18;
-    group.rotation.x = p.tilt + pointer.y * 0.08;
+    const SIZE = 3.3; // the width and height a composition is designed to fill
+    let px;
+    let py;
+    let scale;
+    if (narrow) {
+      // the text panels start at 46% of the screen height
+      scale = Math.min((visW * 0.94) / SIZE, (0.38 * visH) / SIZE) * Math.min(p.zoom, 1) * p.nzoom;
+      px = p.nx * scale;
+      py = (0.5 - 0.27) * visH;
+    } else {
+      const l = p.fl + 0.015;
+      const r = p.fr;
+      const fitX = ((l + r) / 2 - 0.5) * visW;
+      const fitY = (0.5 - (p.ft + p.fb) / 2) * visH;
+      const fit = Math.min(((r - l) * visW) / SIZE, ((p.fb - p.ft) * visH) / SIZE, 1.15) * p.zoom;
+      const fixed = Math.min(1, visW / 3.6) * p.zoom;
+      px = fitX * p.free + p.x * (visW / 2) * (1 - p.free);
+      py = fitY * p.free;
+      scale = fit * p.free + fixed * (1 - p.free);
+    }
+    root.scale.setScalar(scale);
+    root.position.x = px;
+    root.position.y = py;
+    root.rotation.y = p.rot + pointer.x * 0.16;
+    root.rotation.x = p.tilt + pointer.y * 0.07;
   }
 
   /* loop --------------------------------------------------------------- */
@@ -810,6 +1128,16 @@ export function startScene(options = {}) {
   let time = 0;
   let slowFrames = 0;
   let frames = 0;
+  let pinSpin = 0;
+
+  // The pin turns while the visit stage is showing, then settles facing front.
+  function updateSpin(dt) {
+    if (reduced) return;
+    const turning = smooth(0.5, 1, current.pin);
+    pinSpin += dt * 0.5 * turning;
+    const home = Math.round(pinSpin / (Math.PI * 2)) * Math.PI * 2;
+    pinSpin += (home - pinSpin) * (1 - turning) * (1 - Math.exp(-dt * 3));
+  }
 
   function frame(now) {
     if (!running) return;
@@ -826,7 +1154,7 @@ export function startScene(options = {}) {
         current[k] = target[k];
       }
     } else {
-      const k = 1 - Math.exp(-dt * 5.5);
+      const k = 1 - Math.exp(-dt * 4.5);
       for (const key of KEYS) {
         const d = target[key] - current[key];
         if (Math.abs(d) > 1e-4) moving = true;
@@ -838,7 +1166,8 @@ export function startScene(options = {}) {
     }
     if (reduced && !moving && !dirty) return;
     uniforms.uTime.value = time;
-    applyUniforms(current, time);
+    updateSpin(dt);
+    apply(current, time);
     renderer.render(scene, camera);
     dirty = false;
 
@@ -890,7 +1219,7 @@ export function startScene(options = {}) {
   const api = {
     presets: PRESETS,
     stage(name) {
-      forced = name ? { ...BASE, ...(PRESETS[name] || {}) } : null;
+      forced = name ? FLAT[name] || null : null;
       dirty = true;
     },
     settle() {

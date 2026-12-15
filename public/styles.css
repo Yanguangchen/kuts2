@@ -713,7 +713,7 @@ body.menu-open {
   margin: 0;
 }
 
-/* scene captions: say in words what the sculpture is doing */
+/* scene captions: say in words what the tools are doing */
 .scene-note {
   position: relative;
   display: grid;
@@ -1125,7 +1125,7 @@ body.menu-open {
 }
 
 @media (max-width: 899px) {
-  /* On narrow screens the sculpture sits in the top of the screen; text
+  /* On narrow screens the tools sit in the top of the screen; text
      panels come up beneath it. */
   .chapter {
     min-height: 0;
