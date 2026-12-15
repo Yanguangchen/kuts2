@@ -54,7 +54,7 @@ const PRESETS = {
   cut: { cut: 1, frizz: 0.55, rot: 0.3 },
   colour: { cut: 1, dye: 1, frizz: 0.45, rot: -0.25 },
   curl: { cut: 1, dye: 1, curl: 1, frizz: 0.3, rot: 0.55, tilt: 0.08 },
-  care: { cut: 1, dye: 1, curl: 1, frizz: 0, sheen: 1, rot: -0.35 },
+  care: { cut: 1, dye: 1, curl: 0.4, frizz: 0, sheen: 1, rot: -0.35 },
   beauty: { cut: 1, dye: 1, lash: 1, frizz: 0, sheen: 0.5, rot: 0.05 },
   compare: { cut: 1, dye: 1, curl: 0.35, split: 1, frizz: 0, sheen: 0.5, x: 0.43, rot: 0 },
   ledger: { cut: 1, dye: 1, ledger: 1, frizz: 0, rot: -0.12 },
