@@ -1,7 +1,7 @@
 # Kuts & Kurls — full brief for answer engines
 
 Business: Kuts & Kurls
-Type: Hair salon and nail salon
+Type: Hair, nail and beauty salon
 Address: 50 East Coast Rd, #01-135, Roxy Square II, Singapore 428769
 Area: Katong / East Coast, Singapore
 Phone: +65 6909 7503
@@ -25,6 +25,8 @@ Canonical pages:
 - https://kutskurls.com/service-categories
 - https://kutskurls.com/about
 - https://kutskurls.com/faq
+- https://kutskurls.com/keratin-or-repair
+- https://kutskurls.com/rebonding-vs-digital-perm
 
 ## Basic Hair Services
 
