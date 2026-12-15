@@ -24,31 +24,38 @@ keratin-or-repair.html          hair guide
 rebonding-vs-digital-perm.html  hair guide
 public/styles.css               the gold-and-black design system
 public/app.js                   language switch, menu, accordion, gallery, reveals, scene loader
-public/scene.js                 the three.js scroll sculpture
+public/scene.js                 the three.js salon-tools scroll scene
 public/vendor/three.min.js      tree-shaken three.js bundle (built from tools/three-entry.js)
 tools/build_jsonld.py           generates and validates every page's JSON-LD
 tools/three-entry.js            the three.js exports the bundle contains
 ```
 
-## The scroll sculpture
+## The salon-tools scene
 
-`public/scene.js` draws a field of gold strands in WebGL and re-shapes it as
-you scroll. Any element with `data-stage="name"` is a keyframe; the scene
-blends between the presets in `PRESETS` as those elements pass the middle of
-the viewport. Each stage illustrates the section it sits behind:
+`public/scene.js` models a gold-and-black salon kit in WebGL — a professional
+blow dryer, a cutting comb, a tail comb, scissors, clippers and a colour shade
+fan — all built from three.js geometry (no model files) with physically based
+gold and black-lacquer materials. Any element with `data-stage="name"` is a
+keyframe; the scene blends between the presets in `PRESETS` as those
+elements pass the middle of the viewport. Each stage illustrates the section
+it sits behind:
 
-| stage | what the strands do |
+| stage | what the tools do |
 | --- | --- |
-| `arrive` | loose, frizzy hair as you walk in |
-| `consult` | fanned out while a ring scans each strand (the condition check) |
-| `cut` | a blade passes and every strand is cut to one length; clippings fall |
-| `colour` | a gradient runs from root to tip |
-| `curl` | strands group into ringlets |
-| `care` | frizz settles and a sheen runs down the hair |
-| `beauty` | the strands become upper lashes, lower lashes and a brow |
-| `compare` | one half tidy, one half neglected |
-| `ledger` | each strand becomes one menu line, drawn from its lowest to its highest published price (read from the page) |
-| `visit` | everything gathers into a map pin over the salon |
+| `arrive` | the full kit, floating beside the wordmark |
+| `consult` | laid out on a tray and left there (nothing starts before the consultation) |
+| `cut` | scissors over comb, closing as you scroll; the clippers buzz |
+| `colour` | a shade fan opens from light gold to deep brown; the tail comb weaves sections |
+| `curl` | the dryer's airflow coils into ringlets |
+| `care` | low heat, a slow even airflow and the comb gliding through |
+| `beauty` | the tools turn under a passing light inside a gold ring (hygiene) |
+| `compare` | every tool stands on one measured baseline |
+| `ledger` | one gold line per menu item, drawn from its lowest to its highest published price (read from the page) |
+| `visit` | the scissors close and point down to the salon |
+
+On wide screens the tools fill the space the section's text leaves free (the
+text column is measured), so they never sit on top of the copy; on narrow
+screens they sit above the text.
 
 Inner pages use `inspect`, `frizz`, `sleek`, `perm`, `cut-only`, `curl-only`,
 `care-only` and `quiet`. Add `-dim` (where defined) for a quieter backdrop

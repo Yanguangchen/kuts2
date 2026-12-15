@@ -1,6 +1,6 @@
 // Kuts & Kurls — page behaviour. Every page works without this file; it adds
 // the language switch, menus, the gallery lightbox, scroll reveals, the
-// chapter rail, and loads the three.js sculpture (scene.js) after first paint.
+// chapter rail, and loads the three.js salon-tools scene (scene.js) after first paint.
 
 const root = document.documentElement;
 const reducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -207,7 +207,7 @@ function initRail() {
   setActive();
 }
 
-/* ---------- three.js sculpture ----------------------------------------- */
+/* ---------- three.js scene ----------------------------------------------- */
 
 function webglAvailable() {
   try {
