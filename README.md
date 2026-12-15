@@ -1,47 +1,96 @@
-# 沃克 Wò Kè — 静态网站
+# Kuts & Kurls — static site
 
-一个无需后端的静态双语网站，展示沙龙服务、特色与会员卡信息。
+Bilingual (English / 简体中文) static site for Kuts & Kurls, a hair, nail and
+beauty salon at Roxy Square II, Singapore. No backend and no build step for
+deployment: Vercel serves the files as they are (`vercel.json`).
 
-## 本地预览
-
-1. 用任意静态服务器打开根目录，例如：
+## Preview locally
 
 ```bash
-# Python 3
 python3 -m http.server 5173
-# 或者 Node（推荐）
-npx serve@latest -l 5173
 ```
 
-2. 浏览器访问：
+Then open http://localhost:5173. Pages use ES modules, so open them through a
+server rather than from the file system.
+
+## Structure
+
+```
+index.html                      home: scroll story, comparison, full menu, visit, gallery
+services.html                   full menu and prices (the canonical price list)
+service-categories.html         service standards
+about.html, faq.html            about and FAQ
+keratin-or-repair.html          hair guide
+rebonding-vs-digital-perm.html  hair guide
+public/styles.css               the gold-and-black design system
+public/app.js                   language switch, menu, accordion, gallery, reveals, scene loader
+public/scene.js                 the three.js scroll sculpture
+public/vendor/three.min.js      tree-shaken three.js bundle (built from tools/three-entry.js)
+tools/build_jsonld.py           generates and validates every page's JSON-LD
+tools/three-entry.js            the three.js exports the bundle contains
+```
+
+## The scroll sculpture
+
+`public/scene.js` draws a field of gold strands in WebGL and re-shapes it as
+you scroll. Any element with `data-stage="name"` is a keyframe; the scene
+blends between the presets in `PRESETS` as those elements pass the middle of
+the viewport. Each stage illustrates the section it sits behind:
+
+| stage | what the strands do |
+| --- | --- |
+| `arrive` | loose, frizzy hair as you walk in |
+| `consult` | fanned out while a ring scans each strand (the condition check) |
+| `cut` | a blade passes and every strand is cut to one length; clippings fall |
+| `colour` | a gradient runs from root to tip |
+| `curl` | strands group into ringlets |
+| `care` | frizz settles and a sheen runs down the hair |
+| `beauty` | the strands become upper lashes, lower lashes and a brow |
+| `compare` | one half tidy, one half neglected |
+| `ledger` | each strand becomes one menu line, drawn from its lowest to its highest published price (read from the page) |
+| `visit` | everything gathers into a map pin over the salon |
+
+Inner pages use `inspect`, `frizz`, `sleek`, `perm`, `cut-only`, `curl-only`,
+`care-only` and `quiet`. Add `-dim` (where defined) for a quieter backdrop
+behind dense text.
+
+The scene loads after the page, only when WebGL2 is available, and not with
+Save-Data. With `prefers-reduced-motion` it jumps between stages instead of
+animating. Pages work fully without it. Set `data-scene="off"` on `<body>` to
+disable it on a page.
+
+To rebuild the three.js bundle after changing `tools/three-entry.js`:
 
 ```bash
-http://localhost:5173
+npm i --no-save three@0.187.0 esbuild
+npx esbuild tools/three-entry.js --bundle --format=esm --minify --legal-comments=inline --outfile=public/vendor/three.min.js
 ```
 
-> 直接双击 `index.html` 也可打开，但浏览器可能限制 `module` 脚本的本地导入。
+## Bilingual text
 
-## 结构
+Elements carry both languages as `data-en` / `data-zh` and must hold plain
+text only (the switch replaces `textContent`). Use `data-aria-en` /
+`data-aria-zh` for labels.
 
+## Structured data (JSON-LD)
+
+Each page has one `<script type="application/ld+json" id="structured-data">`
+block in its `<head>`. Do not edit it by hand: it is generated from the page
+content (menu prices, FAQ answers, headings, breadcrumbs, dates).
+
+```bash
+pip install beautifulsoup4
+python3 tools/build_jsonld.py --check
 ```
-index.html          # 页面骨架和区块
-public/styles.css   # 响应式样式
-public/data.js      # 沙龙数据（双语）
-public/app.js       # 渲染逻辑（从 data.js 填充页面）
-assets/             # 资源（logo、照片等，可自行添加）
-```
 
-## 部署
+`--check` also resolves every `@id` reference. Pass the schema.org vocabulary
+(`schemaorg-current-https.jsonld` from github.com/schemaorg/schemaorg,
+`data/releases/<version>/`) with `--vocab` to check every type, property,
+domain and value type against it.
 
-- 静态托管（推荐）：将整个目录上传至静态托管平台（如 Vercel、Netlify、GitHub Pages、Cloudflare Pages）。
-- Nginx/Apache：将该目录设为站点根目录。
+Re-run it whenever prices, FAQ answers or page headings change.
 
-## 自定义
+## Deploy
 
-- 修改 `public/data.js` 更新价格、文案与联系方式。
-- 在 `public/styles.css` 调整配色变量（`--brand` 等）以匹配品牌色。
-- 在 `index.html` 中添加或移动区块。
-
-## 版权
-
-© 沃克 Wò Kè. 保留所有权利。
+Push to the connected Vercel project. Remember to update `sitemap.xml`,
+`llms.txt` and `llms-full.txt` when pages or prices change.
