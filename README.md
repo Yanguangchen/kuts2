@@ -35,7 +35,7 @@ tools/three-entry.js            the three.js exports the bundle contains
 `public/scene.js` models a gold-and-black salon kit in WebGL — a professional
 blow dryer, a cutting comb, a tail comb, scissors, clippers and a colour shade
 fan — all built from three.js geometry (no model files) with physically based
-gold and black-lacquer materials. Any element with `data-stage="name"` is a
+gold, steel, lacquer and tortoiseshell acetate materials. Any element with `data-stage="name"` is a
 keyframe; the scene blends between the presets in `PRESETS` as those
 elements pass the middle of the viewport. Each stage illustrates the section
 it sits behind:
@@ -60,6 +60,14 @@ screens they sit above the text.
 Inner pages use `inspect`, `frizz`, `sleek`, `perm`, `cut-only`, `curl-only`,
 `care-only` and `quiet`. Add `-dim` (where defined) for a quieter backdrop
 behind dense text.
+
+The home loader estimates progress between font, visible image and scene
+milestones. It reaches 100% when the first frame or fallback is ready.
+A 4.5-second timeout releases the page if an asset stalls.
+
+`combGeometry` builds the rounded spine, end guards and tapered teeth in one
+buffer per comb. The sections in `buildComb` and `buildTailComb` control the
+spacing and length of the teeth.
 
 The scene loads during app initialization, only when WebGL2 is available, and not with
 Save-Data. With `prefers-reduced-motion` it jumps between stages instead of

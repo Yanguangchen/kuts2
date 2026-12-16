@@ -91,16 +91,16 @@ const FX = {
 };
 
 const KIT = {
-  D: [0.3, 0.78, -0.45, 0.12, -0.55, 0.06, 0.88],
-  S: [-0.62, -0.5, 0.45, 0.2, 0.2, 0.52, 0.9],
-  C: [0.45, -1.22, 0.2, 0.18, 0.05, -0.12, 0.84],
-  T: [-1.3, 0.62, -0.3, 0.35, 0.25, -1.32, 0.8],
-  B: [1.42, -0.32, 0.2, 0.25, -0.5, 1.3, 0.84],
+  D: [0.23, 0.84, -0.45, 0.13, -0.38, 0.06, 0.9],
+  S: [-0.63, -0.45, 0.46, 0.06, -0.07, 0.48, 0.88],
+  C: [0.36, -1.12, 0.27, 0.13, 0.04, -0.10, 0.99],
+  T: [-1.24, 0.54, -0.06, 0.12, 0.11, -1.24, 0.83],
+  B: [1.32, -0.26, 0.08, 0.57, -0.13, 1.48, 0.79],
   open: 0.45,
 };
 
 const TRAY = {
-  B: [0.12, 0.8, 0, -0.3, 0, 0, 0.86],
+  B: [0.12, 0.8, 0, 0.42, 0, 0, 0.86],
   S: [0.02, 0.22, 0, 0, 0, 0, 0.88],
   C: [0.0, -0.32, 0, 0, 0, 0, 0.92],
   T: [0.14, -0.76, 0, 0, 0, 0, 1.0],
@@ -108,15 +108,15 @@ const TRAY = {
 };
 
 const SCISSOR_OVER_COMB = {
-  S: [-0.12, 0.32, 0.45, 0.05, -0.2, 0.1, 1.08],
-  C: [0.12, -0.08, 0.15, 0.05, -0.2, 0.1, 0.98],
-  B: [-1.05, -1.1, -0.4, 0.35, 0.45, 1.05, 0.7],
+  S: [-0.06, 0.53, 0.45, 0.10, -0.2, 0.1, 1.04],
+  C: [0.12, -0.19, 0.15, 0.05, -0.2, 0.1, 0.98],
+  B: [-0.55, -1.02, -0.4, 0.54, 0.24, 0.38, 0.78],
   open: 0.08, snip: 1, buzz: 1, rot: 0.05,
 };
 
 const SHADE_FAN = {
-  F: [-0.55, -0.55, 0.1, 0.1, -0.2, 0.32, 1.3],
-  T: [0.4, -0.95, 0.55, 0.35, -0.25, 0.28, 1.0],
+  F: [-0.55, -0.42, 0.1, 0.1, -0.2, 0.32, 1.3],
+  T: [0.27, -1.18, 0.42, 0.25, -0.18, 0.07, 1.0],
   fan: 1, rot: -0.05,
 };
 
@@ -476,6 +476,8 @@ function makeMaterials(lite) {
   const M = lite ? MeshStandardMaterial : MeshPhysicalMaterial;
   const gloss = lite ? {} : { clearcoat: 1, clearcoatRoughness: 0.07 };
   return {
+    acetate: acetate(lite),
+    steel: new M({ color: new Color("#e5e2dc"), metalness: 1, roughness: 0.21 }),
     gold: new M({ color: new Color("#e8c47e"), metalness: 1, roughness: 0.2 }),
     goldBrushed: new M({ color: new Color("#d6b06a"), metalness: 1, roughness: 0.36 }),
     blackChrome: new M({ color: new Color("#4a443c"), metalness: 1, roughness: 0.22 }),
@@ -519,6 +521,43 @@ function studioEnvironment(renderer) {
 /* The tools                                                           */
 /* ------------------------------------------------------------------ */
 
+// Cylindrical details stay attached as the tool turns. Derivatives fade out
+// the small perforations / crosshatch when they fall below one screen pixel.
+function texturedSleeve(material, pattern) {
+  const sleeve = material.clone();
+  sleeve.customProgramCacheKey = () => pattern;
+  sleeve.onBeforeCompile = (shader) => {
+    shader.vertexShader = "varying vec3 casing;\n" + shader.vertexShader.replace(
+      "#include <begin_vertex>", "#include <begin_vertex>\ncasing = position;"
+    );
+    const detail = pattern === "vent" ? /* glsl */ `
+      vec2 grid = vec2(casing.x * 23.0, angle * 64.0);
+      float aa = min(0.5, length(fwidth(grid)) * 0.42);
+      grid.y += 0.5 * mod(floor(grid.x), 2.0);
+      vec2 hole = fract(grid) - 0.5;
+      float radius = length(hole);
+      float mask = 1.0 - smoothstep(0.31 - aa, 0.31 + aa, radius);
+      diffuseColor.rgb *= 1.0 - 0.96 * mask;
+      roughnessFactor = mix(roughnessFactor, 1.0, mask);
+      diffuseColor.rgb += vec3(0.12) * smoothstep(0.18, 0.42, hole.y) * (1.0 - smoothstep(0.3, 0.44, radius));
+    ` : /* glsl */ `
+      vec2 knurl = vec2(casing.x * 22.0) + vec2(1.0, -1.0) * angle * 24.0;
+      float detail = 1.0 - smoothstep(0.24, 0.9, length(fwidth(knurl)));
+      vec2 groove = abs(fract(knurl) - 0.5);
+      float ridge = smoothstep(0.045, 0.17, min(groove.x, groove.y));
+      diffuseColor.rgb *= mix(1.0, 0.24 + 1.45 * ridge, detail);
+      roughnessFactor += detail * (0.24 - 0.34 * ridge);
+    `;
+    shader.fragmentShader = "varying vec3 casing;\n" + shader.fragmentShader.replace(
+      "#include <roughnessmap_fragment>", /* glsl */ `
+      #include <roughnessmap_fragment>
+      float angle = atan(casing.y, casing.z) / 6.2831853;
+      ${detail}`
+    );
+  };
+  return sleeve;
+}
+
 function buildDryer(M) {
   const g = new Group();
   // barrel, rear to front along +X
@@ -543,8 +582,13 @@ function buildDryer(M) {
   mesh(flatten(latheX([[0.244, 1.16], [0.24, 1.205], [0.196, 1.205]], 56)), M.gold, g);
   // Recess the black outlet behind the metallic lip.
   mesh(flatten(latheX([[0.19, 1.1], [0.001, 1.1]], 56)), M.rubber, g);
-  mesh(ringX(0.44, 0.007, -0.07), M.blackChrome, g);
-  mesh(ringX(0.449, 0.006, -0.28), M.blackChrome, g);
+  // Perforated air intake between a polished lip and a recessed seam.
+  mesh(latheX([
+    [0.452, -0.83], [0.459, -0.822], [0.459, -0.568], [0.454, -0.556],
+  ], 80), texturedSleeve(M.satin, "vent"), g);
+  mesh(ringX(0.456, 0.008, -0.555), M.goldBrushed, g);
+  mesh(ringX(0.455, 0.006, -0.518), M.blackChrome, g);
+  mesh(ringX(0.406, 0.007, 0.415), M.blackChrome, g);
   // gold bands and the rear grille
   mesh(ringX(0.372, 0.022, 0.62), M.gold, g);
   mesh(ringX(0.452, 0.016, -0.86), M.gold, g);
@@ -564,7 +608,14 @@ function buildDryer(M) {
   mesh(new BoxGeometry(0.04, 0.13, 0.08), M.gold, handle, [0.145, 0.2, 0]);
   mesh(new BoxGeometry(0.04, 0.09, 0.08), M.goldBrushed, handle, [0.14, 0.02, 0]);
   mesh(new CylinderGeometry(0.151, 0.151, 0.018, 32), M.gold, handle, [0, 0.36, 0]).scale.set(1, 1, 0.8);
-  mesh(new TorusGeometry(0.06, 0.012, 10, 32), M.gold, handle, [0, -0.64, 0]);
+  mesh(new TorusGeometry(0.07, 0.012, 10, 32), M.gold, handle, [-0.066, -0.60, 0]);
+  mesh(new CylinderGeometry(0.147, 0.145, 0.035, 32), M.goldBrushed, handle, [0, -0.44, 0]).scale.z = 0.81;
+  const rocker = mesh(new CapsuleGeometry(0.051, 0.16, 5, 16), M.satin, handle, [0, 0.045, 0.107]);
+  rocker.scale.z = 0.44;
+  mesh(new CapsuleGeometry(0.039, 0.058, 5, 16), M.gold, handle, [0, 0.084, 0.124]).scale.z = 0.39;
+  for (let i = 0; i < 4; i++) {
+    mesh(new CylinderGeometry(0.054, 0.054, 0.014, 16), M.satin, handle, [0.02, -0.665 - i * 0.028, 0]);
+  }
   mesh(new CylinderGeometry(0.05, 0.07, 0.14, 20), M.rubber, handle, [0.02, -0.6, 0], [0, 0, 0.1]);
   const cable = new CatmullRomCurve3([
     new Vector3(0.03, -0.66, 0), new Vector3(0.05, -0.86, 0.05), new Vector3(0.24, -1.04, 0.14),
@@ -599,14 +650,34 @@ function buildScissorHalf(M, s) {
     n.normalize();
     normal.setXYZ(i, n.x, n.y, n.z);
   }
-  mesh(blade, M.goldBrushed, g);
+  mesh(blade, M.steel, g);
+  // Polished bevel along the flat of the shears.
+  const bevel = new Shape();
+  bevel.moveTo(0.076, 0.009 * s);
+  bevel.lineTo(1.176, 0.002 * s);
+  bevel.quadraticCurveTo(0.64, -0.008 * s, 0.076, -0.018 * s);
+  bevel.closePath();
+  mesh(extrude(bevel, 0.002, 0, 12), M.blackChrome, g, [0, 0, 0.020]);
   const shank = new CatmullRomCurve3([
     new Vector3(-0.04, -0.03 * s, 0), new Vector3(-0.25, 0.04 * s, 0),
     new Vector3(-0.45, 0.12 * s, 0), new Vector3(-0.61, 0.185 * s, 0),
   ]);
-  mesh(new TubeGeometry(shank, 24, 0.036, 12, false), M.gold, g);
-  const ring = mesh(new TorusGeometry(0.152, 0.032, 14, 56), M.gold, g, [-0.78, 0.2 * s, 0]);
-  ring.scale.set(1.2, 1, 1);
+  const stem = new TubeGeometry(shank, 28, 0.035, 16, false);
+  const points = stem.attributes.position;
+  for (let i = 0; i < points.count; i++) {
+    const t = Math.floor(i / 17) / 28;
+    const pivot = shank.getPointAt(t);
+    const weight = 0.92 + 1.1 * (1 - t) ** 4 + 0.55 * t ** 5;
+    points.setY(i, pivot.y + (points.getY(i) - pivot.y) * weight);
+    points.setZ(i, points.getZ(i) * 0.7);
+  }
+  stem.computeVertexNormals();
+  mesh(stem, M.gold, g);
+  const center = [-0.78, 0.2 * s, 0];
+  const ring = mesh(new TorusGeometry(0.152, 0.034, 16, 56), M.gold, g, center);
+  const insert = mesh(new TorusGeometry(0.112, 0.024, 12, 56), M.satin, g, center);
+  ring.scale.x = insert.scale.x = s > 0 ? 1.17 : 1.26;
+  ring.rotation.z = insert.rotation.z = -0.2 * s;
   mesh(new CylinderGeometry(0.075, 0.075, 0.03, 32), M.gold, g, [0, 0, 0], [Math.PI / 2, 0, 0]);
   if (s < 0) {
     // finger rest on the lower ring
@@ -626,61 +697,151 @@ function buildScissors(M) {
   a.position.z = 0.022;
   b.position.z = -0.022;
   g.add(a, b);
-  // pivot screw
-  mesh(new CylinderGeometry(0.042, 0.042, 0.1, 28), M.blackChrome, g, [0, 0, 0], [Math.PI / 2, 0, 0]);
-  mesh(new BoxGeometry(0.07, 0.012, 0.012), M.gold, g, [0, 0, 0.051]);
+  // Stepped tension dial, washer and recessed screw.
+  mesh(new CylinderGeometry(0.077, 0.077, 0.09, 40), M.blackChrome, g, [0, 0, 0], [Math.PI / 2, 0, 0]);
+  mesh(new TorusGeometry(0.058, 0.011, 10, 48), M.gold, g, [0, 0, 0.048]);
+  mesh(new CylinderGeometry(0.039, 0.043, 0.013, 28), M.goldBrushed, g, [0, 0, 0.052], [Math.PI / 2, 0, 0]);
+  mesh(new BoxGeometry(0.056, 0.011, 0.003), M.blackChrome, g, [0, 0, 0.059], [0, 0, 0.45]);
   g.userData.halves = [a, b];
   return g;
 }
 
-function combShape(len, spineH, teeth) {
-  // teeth: array of [fromX, toX, count, toothLength]
-  const sh = new Shape();
-  const x0 = -len / 2;
-  const x1 = len / 2;
-  sh.moveTo(x1, 0);
-  sh.lineTo(x1, spineH - 0.03);
-  sh.quadraticCurveTo(x1, spineH, x1 - 0.04, spineH);
-  sh.lineTo(x0 + 0.04, spineH);
-  sh.quadraticCurveTo(x0, spineH, x0, spineH - 0.03);
-  sh.lineTo(x0, 0);
-  // teeth, left to right along the bottom edge
-  for (const [from, to, count, h] of teeth) {
-    const pitch = (to - from) / count;
-    const w = pitch * 0.55;
-    for (let i = 0; i < count; i++) {
-      const xl = from + i * pitch + (pitch - w) / 2;
-      const xr = xl + w;
-      sh.lineTo(xl, 0);
-      sh.lineTo(xl + w * 0.12, -h);
-      sh.quadraticCurveTo((xl + xr) / 2, -h - w * 0.35, xr - w * 0.12, -h);
-      sh.lineTo(xr, 0);
+// Cellulose acetate has layers of translucent amber with dark, irregular
+// inclusions. Sample them in model space so the colour continues over the edges.
+function acetate(lite) {
+  const material = lite
+    ? new MeshStandardMaterial({ roughness: 0.23 })
+    : new MeshPhysicalMaterial({ roughness: 0.34, clearcoat: 1, clearcoatRoughness: 0.095 });
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader = "varying vec3 resinPos;\n" + shader.vertexShader.replace(
+      "#include <begin_vertex>", "#include <begin_vertex>\nresinPos = position;"
+    );
+    shader.fragmentShader = /* glsl */ `
+      varying vec3 resinPos;
+      float fleck(vec2 p) {
+        vec3 h = fract(p.xyx * vec3(.1031, .1030, .0973));
+        h += dot(h, h.yzx + 33.33);
+        return fract((h.x + h.y) * h.z);
+      }
+      float cell(vec2 p) {
+        vec2 i = floor(p), f = fract(p);
+        f = f*f*(3.0-2.0*f);
+        return mix(mix(fleck(i), fleck(i+vec2(1,0)), f.x),
+                   mix(fleck(i+vec2(0,1)), fleck(i+vec2(1,1)), f.x), f.y);
+      }
+    ` + shader.fragmentShader.replace("#include <color_fragment>", /* glsl */ `
+      #include <color_fragment>
+      vec2 p = (resinPos.xy + resinPos.z * vec2(0.45, 0.28)) * vec2(7.2, 11.5);
+      p += 0.42 * vec2(cell(p * 2.9), cell(p * 3.6 + 7.0));
+      float pigment = 0.62 * cell(p) + 0.26 * cell(p * 2.1) + 0.12 * cell(p * 5.7);
+      float amber = smoothstep(0.42, 0.65, pigment);
+      vec3 colour = mix(vec3(0.023, 0.011, 0.006), vec3(0.39, 0.105, 0.017), amber);
+      colour += vec3(0.38, 0.20, 0.051) * smoothstep(0.58, 0.78, pigment);
+      // Roots sit under the spine and receive less light than the thin tips.
+      float occlusion = 1.0 - 0.5 * exp(-abs(resinPos.y) * 55.0);
+      diffuseColor.rgb = colour * occlusion * (1.0 + 0.55 * smoothstep(0.04, 0.22, -resinPos.y));
+    `);
+  };
+  return material;
+}
+
+// Loft the spine and all the teeth into one indexed buffer. Rounded cross
+// sections give every tooth a changing highlight without a draw call per tooth.
+function combGeometry(left, right, sections) {
+  const vertices = [], indices = [];
+  const segments = 16;
+  function loft(rings, alongSpine) {
+    const start = vertices.length / 3;
+    for (const [x, y, width, depth] of rings) {
+      for (let k = 0; k < segments; k++) {
+        const a = k * Math.PI * 2 / segments;
+        const c = Math.cos(a), s = Math.sin(a);
+        const u = width * Math.sign(c) * Math.pow(Math.abs(c), 0.77);
+        const v = depth * Math.sign(s) * Math.pow(Math.abs(s), 0.77);
+        const i = vertices.length / 3;
+        if (alongSpine) vertices.push(x, y + u, v);
+        else vertices.push(x + u, y, v);
+        if (i < start + segments) continue;
+        const j = k === segments - 1 ? i - k : i + 1;
+        indices.push(i - segments, j - segments, i, j - segments, j, i);
+      }
     }
   }
-  sh.lineTo(x1, 0);
-  return sh;
+
+  // Rolled back with a subtle waist towards the fine end.
+  loft([
+    [left, 0.042, 0, 0], [left + 0.006, 0.042, 0.031, 0.018],
+    [left + 0.024, 0.044, 0.055, 0.028], [left + 0.06, 0.048, 0.061, 0.03],
+    [(left + right) / 2, 0.045, 0.055, 0.029], [right - 0.061, 0.041, 0.052, 0.025],
+    [right - 0.026, 0.04, 0.05, 0.024], [right - 0.006, 0.04, 0.03, 0.016],
+    [right, 0.04, 0, 0],
+  ], true);
+
+  function tooth(x, w, length, guard = 0) {
+    const z = Math.min(w * 1.4, 0.021);
+    const bend = guard * 0.019;
+    loft([
+      [x, 0.05, w, z], [x, 0.006, w * 1.3, z], [x, -0.012, w * 1.09, z],
+      [x, -0.032, w, z * 0.96], [x, -length * 0.68, w * 0.83, z * 0.79],
+      [x + bend * 0.42, -length * 0.88, w * 0.70, z * 0.62],
+      [x + bend * 0.86, -length + w * 0.52, w * 0.55, z * 0.50],
+      [x + bend, -length + w * 0.12, w * 0.32, z * 0.31],
+      [x + bend, -length, 0, 0],
+    ], false);
+  }
+
+  // Wider end teeth guard the more flexible teeth. A short first tooth
+  // creates the sectioning notch on the coarse end of the cutting comb.
+  const h = sections[0].length;
+  tooth(left + 0.034, 0.029, h + 0.01, 1);
+  tooth(right - 0.032, 0.026, h, -1);
+  for (const { from, to, count, length } of sections) {
+    const pitch = (to - from) / count;
+    for (let j = 0; j < count; j++) {
+      const t = (j + 0.5) / count;
+      const notch = sections.length > 1 && j === 0 && from < 0 ? 0.055 : 0;
+      tooth(from + t * (to - from), pitch * 0.286, length - notch - 0.008 * t);
+    }
+  }
+  const geometry = new BufferGeometry();
+  geometry.setAttribute("position", new BufferAttribute(new Float32Array(vertices), 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  return geometry;
 }
 
 function buildComb(M) {
   const g = new Group();
-  const shape = combShape(1.9, 0.11, [
-    [-0.93, -0.02, 13, 0.16],
-    [-0.02, 0.93, 26, 0.13],
+  mesh(combGeometry(-0.99, 0.99, [
+    { from: -0.912, to: -0.046, count: 16, length: 0.245 },
+    { from: -0.046, to: 0.917, count: 32, length: 0.235 },
+  ]), M.acetate, g);
+  // Gilded line set into the upper face, following the spine's taper.
+  const line = new CatmullRomCurve3([
+    new Vector3(-0.923, 0.079, 0.025), new Vector3(-0.45, 0.077, 0.024),
+    new Vector3(0, 0.075, 0.024), new Vector3(0.9, 0.069, 0.021),
   ]);
-  mesh(extrude(shape, 0.028, 0.005, 4), M.black, g);
-  // a gold inlay along the spine
-  mesh(new BoxGeometry(1.6, 0.012, 0.034), M.gold, g, [0, 0.07, 0]);
+  mesh(new TubeGeometry(line, 32, 0.004, 8, false), M.gold, g);
   return g;
 }
 
 function buildTailComb(M) {
   const g = new Group();
-  const head = combShape(0.74, 0.1, [[-0.35, 0.35, 22, 0.12]]);
-  mesh(extrude(head, 0.026, 0.005, 4), M.black, g, [0.37, 0, 0]);
-  mesh(new CylinderGeometry(0.03, 0.034, 0.1, 20), M.gold, g, [-0.03, 0.055, 0], [0, 0, Math.PI / 2]);
-  const tail = new CylinderGeometry(0.022, 0.003, 1.02, 16);
-  tail.rotateZ(Math.PI / 2);
-  mesh(tail, M.gold, g, [-0.59, 0.055, 0]);
+  mesh(combGeometry(-0.045, 0.811, [
+    { from: 0.03, to: 0.735, count: 26, length: 0.194 },
+  ]), M.acetate, g);
+  // A slim steel pin, burnished point and stepped brass ferrule.
+  mesh(latheX([
+    [0, -1.13], [0.003, -1.129], [0.006, -1.117], [0.009, -1.06],
+    [0.012, -0.64], [0.015, -0.25], [0.016, -0.126],
+  ], 24), M.steel, g, [0, 0.043, 0]);
+  mesh(latheX([
+    [0.015, -0.148], [0.022, -0.147], [0.025, -0.135], [0.026, -0.10],
+    [0.036, -0.079], [0.037, -0.068], [0.037, -0.031], [0.034, -0.023], [0, -0.023],
+  ], 32), M.gold, g, [0, 0.043, 0]);
+  for (const x of [-0.126, -0.111, -0.066]) {
+    mesh(ringX(x < -0.1 ? 0.026 : 0.037, 0.003, x), M.blackChrome, g, [0, 0.043, 0]);
+  }
   return g;
 }
 
@@ -712,18 +873,28 @@ function buildClippers(M) {
   body.scale(1, 0.74, 1);
   mesh(body, M.black, g);
   mesh(ringX(0.214, 0.012, 0.4, 0.74), M.gold, g);
-  for (const x of [-0.62, -0.56, -0.5]) mesh(ringX(0.172, 0.008, x, 0.74), M.goldBrushed, g);
-  // fixed blade (gold) and the moving cutter (black chrome)
-  const fixed = extrude(bladeTeethShape(0.13, 0.46, 22, 0.055), 0.018, 0.003, 2);
+  const grip = latheX([
+    [0.167, -0.69], [0.18, -0.66], [0.192, -0.19], [0.18, -0.17],
+  ], 48);
+  mesh(grip, texturedSleeve(M.satin, "grip"), g).scale.y = 0.74;
+  for (const x of [-0.69, -0.65, -0.18]) mesh(ringX(x < -0.5 ? 0.177 : 0.19, 0.009, x, 0.74), M.goldBrushed, g);
+
+  // Wide T-head with a brushed backplate and two countersunk fasteners.
+  const fixed = extrude(bladeTeethShape(0.21, 0.54, 24, 0.055), 0.024, 0.002, 2);
   fixed.rotateX(Math.PI / 2);
-  mesh(fixed, M.gold, g, [0.5, -0.02, 0]);
-  const cutterGeo = extrude(bladeTeethShape(0.1, 0.4, 19, 0.04), 0.014, 0.003, 2);
+  mesh(fixed, M.steel, g, [0.44, 0.108, 0]);
+  const cutterGeo = extrude(bladeTeethShape(0.12, 0.49, 22, 0.04), 0.012, 0.002, 2);
   cutterGeo.rotateX(Math.PI / 2);
-  const cutter = mesh(cutterGeo, M.blackChrome, g, [0.52, 0.006, 0]);
-  // power switch, taper lever, charging port
-  mesh(new BoxGeometry(0.16, 0.03, 0.06), M.gold, g, [-0.05, 0.135, 0]);
-  mesh(new BoxGeometry(0.05, 0.05, 0.03), M.satin, g, [0.3, 0.0, 0.205], [0, 0, 0.3]);
-  mesh(new CylinderGeometry(0.03, 0.03, 0.02, 16), M.gold, g, [-0.955, 0, 0], [0, 0, Math.PI / 2]);
+  const cutter = mesh(cutterGeo, M.blackChrome, g, [0.526, 0.084, 0]);
+  for (const z of [-0.116, 0.116]) {
+    mesh(new CylinderGeometry(0.039, 0.046, 0.014, 20), M.blackChrome, g, [0.557, 0.126, z]);
+    mesh(new BoxGeometry(0.05, 0.004, 0.009), M.steel, g, [0.557, 0.134, z], [0, 0.55, 0]);
+  }
+  // Thumb slider, side lever and socket.
+  mesh(new CapsuleGeometry(0.053, 0.118, 6, 20), M.blackChrome, g, [0.074, 0.14, 0], [0, 0, Math.PI / 2]).scale.x = 0.41;
+  mesh(new CylinderGeometry(0.042, 0.047, 0.024, 28), M.gold, g, [0.10, 0.161, 0]);
+  mesh(new CapsuleGeometry(0.03, 0.14, 6, 16), M.goldBrushed, g, [0.24, -0.016, 0.202], [0, 0, -1.1]);
+  mesh(new CylinderGeometry(0.04, 0.052, 0.02, 16), M.gold, g, [-0.954, 0, 0], [0, 0, Math.PI / 2]);
   g.userData.cutter = cutter;
   return g;
 }
@@ -745,11 +916,36 @@ function buildShadeFan(M, lite) {
   const geo = extrude(card, 0.012, 0.002, 8);
   const cards = SHADES.map((hex, i) => {
     const Mat = lite ? MeshStandardMaterial : MeshPhysicalMaterial;
-    const mat = new Mat({ color: new Color(hex), metalness: 0.15, roughness: 0.45, ...(lite ? {} : { sheen: 0.6, sheenColor: new Color("#f4d8a0"), sheenRoughness: 0.4 }) });
+    const mat = new Mat({ color: new Color(hex), roughness: 0.56 });
+    // Fibres run the length of each shade sample. A curved highlight crosses
+    // the strands as the fan opens, with a brass wrap at the bound end.
+    mat.onBeforeCompile = (shader) => {
+      shader.vertexShader = "varying vec2 swatch;\n" + shader.vertexShader.replace(
+        "#include <begin_vertex>", "#include <begin_vertex>\nswatch = position.xy;"
+      );
+      shader.fragmentShader = "varying vec2 swatch;\n" + shader.fragmentShader.replace(
+        "#include <opaque_fragment>", /* glsl */ `
+        float across = swatch.y / 0.075;
+        float along = swatch.x + 0.065 * across * across;
+        float strand = swatch.y * 148.0 + 0.15 * sin(11.0 * swatch.x + 3.0 * across);
+        float textureWeight = 1.0 - smoothstep(0.3, 1.3, fwidth(strand));
+        float fibres = 1.0 + textureWeight * (0.23 * sin(6.28 * strand) + 0.12 * sin(3.85 * strand));
+        float highlight = along - 0.69 - 0.18 * dot(normal, normalize(vViewPosition));
+        vec3 hair = outgoingLight * (0.85 - 0.52 * across * across);
+        hair += mix(diffuseColor.rgb, vec3(1.0), 0.46) * 0.31 * exp(-64.0 * highlight * highlight);
+        hair *= fibres * (0.47 + 0.53 * smoothstep(0.35, 0.64, swatch.x));
+        float goldBand = smoothstep(0.30, 0.31, swatch.x) - smoothstep(0.35, 0.36, swatch.x);
+        vec3 handle = vec3(0.036, 0.029, 0.025) + vec3(0.74, 0.47, 0.19) * goldBand;
+        outgoingLight = mix(handle, hair, smoothstep(0.36, 0.37, swatch.x));
+        #include <opaque_fragment>`
+      );
+    };
     const m = mesh(geo, mat, g, [0, 0, (i - 4) * 0.016]);
     return m;
   });
   mesh(new CylinderGeometry(0.045, 0.045, 0.18, 24), M.gold, g, [0, 0, 0], [Math.PI / 2, 0, 0]);
+  mesh(new TorusGeometry(0.05, 0.012, 8, 32), M.gold, g, [0, 0, 0.082]);
+  mesh(new CylinderGeometry(0.027, 0.027, 0.012, 24), M.blackChrome, g, [0, 0, 0.092], [Math.PI / 2, 0, 0]);
   g.userData.cards = cards;
   return g;
 }
@@ -1136,7 +1332,7 @@ export function startScene(options = {}) {
       // The home wordmark occupies the left side even on phones.
       if (p.besideMark > 0) {
         const width = (p.fr - p.fl) * visW;
-        scale += (width * 0.92 / SIZE - scale) * p.besideMark;
+        scale += (Math.min(width * 0.87, visH * 0.27) / SIZE - scale) * p.besideMark;
         px += (((p.fl + p.fr) / 2 - 0.5) * visW - px) * p.besideMark;
         py += ((0.5 - (p.ft + p.fb) / 2) * visH - py) * p.besideMark;
       }
