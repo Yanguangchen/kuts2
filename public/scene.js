@@ -86,7 +86,7 @@ const FX = {
   // fr = where it ends on the right, ft/fb = the free band's top and bottom).
   // With free = 0 they sit at x. On narrow screens the composition is
   // shifted by nx (in its own units) and scaled by nzoom.
-  nx: 0, nzoom: 1, besideMark: 0,
+  nx: 0, nzoom: 1,
   free: 1, fl: 0.5, fr: 0.975, ft: 0.08, fb: 0.98, x: 0.42,
 };
 
@@ -238,6 +238,8 @@ void main() {
   gl_Position = projectionMatrix * mv;
   gl_PointSize = uPx * (2.2 + 3.6 * aSeed.w) * (1.0 + 1.4 * t) * (7.0 / -mv.z);
   vAlpha = uAir * smoothstep(0.0, 0.05, t) * (1.0 - smoothstep(0.55, 1.0, t)) * 0.85 * uDim;
+  // Feather airflow at the edge of a narrow illustration.
+  vAlpha *= 1.0 - smoothstep(0.74, 0.98, abs(gl_Position.x / gl_Position.w));
   vec3 cool = vec3(0.9, 0.84, 0.72);
   vAlpha *= mix(0.55, 1.0, uHeat);
   vec3 warm = mix(vec3(1.0, 0.82, 0.5), vec3(1.0, 0.55, 0.22), t * 0.7);
@@ -971,7 +973,7 @@ export function startScene(options = {}) {
   document.body.prepend(canvas);
   document.documentElement.classList.add("has-scene");
 
-  const narrowQuery = window.matchMedia("(max-width: 899px)");
+  const narrowQuery = window.matchMedia("(max-width: 899px), (max-width: 1080px) and (max-height: 540px)");
   const lowPower =
     (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4) ||
     (navigator.deviceMemory && navigator.deviceMemory <= 4);
@@ -1158,21 +1160,40 @@ export function startScene(options = {}) {
   let target = { ...current };
   const pointer = { x: 0, y: 0, tx: 0, ty: 0 };
 
-  function resize(force) {
-    const w = window.innerWidth;
-    const h = window.innerHeight;
-    // Ignore the small height changes mobile URL bars cause while scrolling.
-    if (!force && w === width && Math.abs(h - height) < 140 && narrowQuery.matches) {
-      computeKeyframes();
-      return;
-    }
+  function fitCanvas() {
+    const w = canvas.clientWidth;
+    const h = canvas.clientHeight;
+    if (!w || !h || (w === width && h === height)) return;
     width = w;
     height = h;
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
-    computeKeyframes();
     dirty = true;
+  }
+
+  // Keep a single WebGL context. On a phone the canvas lives in the page
+  // flow, so the compositor scrolls the tools and the text together.
+  const slots = new Map();
+  function layoutStages() {
+    if (!narrowQuery.matches) {
+      document.body.prepend(canvas);
+      for (const slot of slots.values()) slot.remove();
+      slots.clear();
+    } else {
+      for (const el of document.querySelectorAll("[data-stage]")) {
+        if (el.dataset.stage.endsWith("-dim")) continue;
+        const mark = el.querySelector(".wordmark");
+        const host = mark || el.querySelector(":scope > .container") || el;
+        const slot = document.createElement("span");
+        slot.className = "tool-stage";
+        slot.setAttribute("aria-hidden", "true");
+        host.prepend(slot);
+        slots.set(el, slot);
+      }
+    }
+    dust.visible = !narrowQuery.matches;
+    computeKeyframes();
   }
 
   // The part of the screen a section's text leaves free for the tools.
@@ -1194,14 +1215,6 @@ export function startScene(options = {}) {
         for (const rect of range.getClientRects()) right = Math.max(right, rect.right);
       }
       z.fl = Math.min(0.72, (right || mark.getBoundingClientRect().right) / vw);
-      if (narrowQuery.matches) {
-        const top = el.getBoundingClientRect().top;
-        const rect = mark.getBoundingClientRect();
-        z.besideMark = 1;
-        z.ft = (rect.top - top) / vh;
-        z.fb = (rect.bottom - top) / vh;
-        return z;
-      }
       const cue = el.querySelector(".scroll-cue");
       if (cue && cue.offsetWidth) z.fr = Math.max(z.fl + 0.2, Math.min(0.975, cue.getBoundingClientRect().left / vw - 0.012));
       const grid = el.querySelector(".hero-grid");
@@ -1222,13 +1235,41 @@ export function startScene(options = {}) {
         const top = r.top + sy;
         const y = Math.max(0, top + Math.min(r.height, vh) * 0.5 - vh * 0.5);
         const base = FLAT[el.dataset.stage] || FLAT.arrive;
+        if (narrowQuery.matches) return { y, name: el.dataset.stage, p: base, slot: slots.get(el) };
         return { y, name: el.dataset.stage, p: { ...base, ...freeZone(el) } };
       })
       .sort((a, b) => a.y - b.y);
     dirty = true;
   }
 
+  let entry = 1;
   function targetAt(scrollY) {
+    if (narrowQuery.matches) {
+      // Choose by the illustration itself, not the centre of a tall chapter.
+      let closest = null;
+      let distance = Infinity;
+      let mid = 0;
+      for (const item of keyframes) {
+        if (!item.slot) continue;
+        const rect = item.slot.getBoundingClientRect();
+        if (rect.bottom <= 0 || rect.top >= innerHeight) continue;
+        const center = rect.top + rect.height / 2;
+        const d = Math.abs(center - innerHeight / 2);
+        if (d < distance) {
+          closest = item;
+          distance = d;
+          mid = center;
+        }
+      }
+      if (!closest) return null;
+      if (canvas.parentElement !== closest.slot) {
+        closest.slot.append(canvas);
+        dirty = true;
+      }
+      entry = reduced ? 1 : smooth(0, 0.55, 1 - mid / innerHeight);
+      return forced || closest.p;
+    }
+    entry = 1;
     if (forced) return forced;
     if (!keyframes.length) return FLAT.arrive;
     if (scrollY <= keyframes[0].y) return keyframes[0].p;
@@ -1269,7 +1310,7 @@ export function startScene(options = {}) {
     }
 
     // scissors: a set opening, plus snips that follow the scroll position
-    const snipWave = 0.5 - 0.5 * Math.cos(window.scrollY / 46);
+    const snipWave = reduced ? 0.45 : 0.5 - 0.5 * Math.cos(window.scrollY / 46);
     const open = clamp01(p.open + p.snip * snipWave * 0.9) * MAX_OPEN;
     const [ha, hb] = tools.S.userData.halves;
     ha.rotation.z = -open / 2;
@@ -1287,12 +1328,12 @@ export function startScene(options = {}) {
 
     // shade fan opens card by card
     tools.F.userData.cards.forEach((c, i) => {
-      const f = clamp01(p.fan * 1.4 - (i / 8) * 0.4);
+      const f = clamp01(p.fan * entry * 1.4 - (i / 8) * 0.4);
       c.rotation.z = (i - 4) * 0.165 * f;
     });
 
     // airflow
-    airUniforms.uAir.value = p.air * (tools.D.parent.visible ? 1 : 0);
+    airUniforms.uAir.value = p.air * (tools.D.parent.visible ? 1 : 0) * (narrow ? 0.45 : 1);
     airUniforms.uSpiral.value = p.spiral;
     airUniforms.uTurb.value = p.turb;
     airUniforms.uHeat.value = p.heat;
@@ -1313,7 +1354,7 @@ export function startScene(options = {}) {
       r.scale.setScalar(0.12 + ph * 0.9);
       rippleMats[i].uniforms.uAlpha.value = p.pin * p.pin * (1 - ph) * 0.7 * dim;
     });
-    barUniforms.uGrow.value = p.ledger;
+    barUniforms.uGrow.value = p.ledger * entry;
     barUniforms.uAlpha.value = smooth(0, 0.4, p.ledger) * 0.95 * dim;
     bars.visible = p.ledger > 0.002;
 
@@ -1325,17 +1366,9 @@ export function startScene(options = {}) {
     let py;
     let scale;
     if (narrow) {
-      // the text panels start at 46% of the screen height
-      scale = Math.min((visW * 0.94) / SIZE, (0.38 * visH) / SIZE) * Math.min(p.zoom, 1) * p.nzoom;
+      scale = Math.min(visW, visH) * 0.88 / SIZE * p.nzoom;
       px = p.nx * scale;
-      py = (0.5 - 0.27) * visH;
-      // The home wordmark occupies the left side even on phones.
-      if (p.besideMark > 0) {
-        const width = (p.fr - p.fl) * visW;
-        scale += (Math.min(width * 0.87, visH * 0.27) / SIZE - scale) * p.besideMark;
-        px += (((p.fl + p.fr) / 2 - 0.5) * visW - px) * p.besideMark;
-        py += ((0.5 - (p.ft + p.fb) / 2) * visH - py) * p.besideMark;
-      }
+      py = 0;
     } else {
       const l = p.fl + 0.015;
       const r = p.fr;
@@ -1350,8 +1383,8 @@ export function startScene(options = {}) {
     root.scale.setScalar(scale);
     root.position.x = px;
     root.position.y = py;
-    root.rotation.y = p.rot + pointer.x * 0.16;
-    root.rotation.x = p.tilt + pointer.y * 0.07;
+    root.rotation.y = p.rot + (narrow ? (1 - entry) * 0.22 : pointer.x * 0.16);
+    root.rotation.x = p.tilt + (narrow ? 0 : pointer.y * 0.07);
   }
 
   /* loop --------------------------------------------------------------- */
@@ -1381,14 +1414,22 @@ export function startScene(options = {}) {
     last = now;
     if (document.hidden || (frames > 0 && document.documentElement.classList.contains("preparing"))) return;
 
-    target = targetAt(window.scrollY);
+    if (dirty || !narrowQuery.matches) target = targetAt(window.scrollY);
+    if (!target) {
+      // A deep link can open between two illustrations.
+      if (dirty) resolveReady();
+      dirty = false;
+      return;
+    }
+    if (dirty) fitCanvas();
     if (frames === 0) Object.assign(current, target);
     let moving = false;
-    if (reduced) {
+    if (reduced || narrowQuery.matches) {
       for (const k of KEYS) {
         if (current[k] !== target[k]) moving = true;
         current[k] = target[k];
       }
+      if (!reduced) time += dt;
     } else {
       const k = 1 - Math.exp(-dt * 4.5);
       for (const key of KEYS) {
@@ -1418,13 +1459,14 @@ export function startScene(options = {}) {
       pxRatio = 1;
       renderer.setPixelRatio(1);
       uniforms.uPx.value = 1;
-      resize(true);
+      dirty = true;
       slowFrames = -1000;
     }
   }
 
   /* events ------------------------------------------------------------- */
-  window.addEventListener("resize", () => resize(false), { passive: true });
+  narrowQuery.addEventListener("change", layoutStages);
+  window.addEventListener("resize", computeKeyframes, { passive: true });
   window.addEventListener("load", computeKeyframes, { once: true });
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(computeKeyframes);
   if ("ResizeObserver" in window) {
@@ -1450,9 +1492,12 @@ export function startScene(options = {}) {
     running = false;
     resolveReady();
     canvas.classList.remove("is-ready");
+    document.documentElement.classList.remove("has-scene");
+    narrowQuery.removeEventListener("change", layoutStages);
+    for (const slot of slots.values()) slot.remove();
   });
 
-  resize(true);
+  layoutStages();
   requestAnimationFrame(frame);
 
   // Small hook for tests and for anyone tuning the stages in the console.
