@@ -1,7 +1,7 @@
 /* ==========================================================================
    Kuts & Kurls — gold on black
-   One stylesheet for every page. The fixed three.js canvas (scene.js) sits
-   behind the content; everything here is readable without it.
+   One stylesheet for every page. The Three.js canvas sits behind wide
+   layouts and inside the relevant section on small screens.
    ========================================================================== */
 
 :root {
@@ -399,6 +399,8 @@ main,
   .header-inner {
     gap: 0.75rem;
   }
+  .header-actions { gap: 0.5rem; }
+  .lang-btn { white-space: nowrap; padding-inline: 0.5rem; }
 }
 
 /* ---------- mobile menu --------------------------------------------------- */
@@ -928,14 +930,40 @@ body.menu-open {
   }
 }
 
-@media (max-width: 899px) {
+@media (max-width: 899px), (max-width: 1080px) and (max-height: 540px) {
   .has-scene .wordmark {
-    font-size: 13vw;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    min-height: clamp(136px, min(43vw, 58svh), 320px);
+    font-size: min(12.2vw, 26svh);
   }
+
+  .has-scene .tool-stage {
+    display: block;
+    position: relative;
+    height: clamp(164px, min(67vw, 36svh), 320px);
+    margin: 0 auto 1.5rem;
+    max-width: 440px;
+  }
+  .has-scene .wordmark .tool-stage {
+    position: absolute;
+    inset: 0 0 0 auto;
+    width: 49%;
+    height: 100%;
+    margin: 0;
+  }
+  body > .scene-canvas { visibility: hidden; }
+  .tool-stage .scene-canvas { position: absolute; height: 100%; }
+  .js .reveal { transform: translateY(10px); transition-duration: 0.4s; }
+  .js .reveal.visible { transform: none; }
+  .chapters .chapters-intro { min-height: 0; padding-block: 3.5rem 1rem; }
 
   .hero-grid {
     grid-template-columns: 1fr;
   }
+  .hero-grid, .hero-meta { padding-right: 0; }
 
   .scroll-cue {
     display: none;
@@ -1128,15 +1156,13 @@ body.menu-open {
   gap: 0.4rem 1.2rem;
 }
 
-@media (max-width: 899px) {
-  /* On narrow screens the tools sit in the top of the screen; text
-     panels come up beneath it. */
+@media (max-width: 899px), (max-width: 1080px) and (max-height: 540px) {
+  /* The tools take up their own space directly before the matching copy. */
   .chapter {
     min-height: 0;
-    padding: 46vh 0 3rem;
-    padding: 46svh 0 3rem;
-    align-items: flex-end;
+    padding: 2rem 0;
   }
+  .chapter .tool-stage { margin-bottom: 2.75rem; }
 
   .chapter-inner {
     max-width: none;
@@ -1229,10 +1255,10 @@ body.menu-open {
   outline-offset: -1px;
 }
 
-@media (max-width: 899px) {
+@media (max-width: 899px), (max-width: 1080px) and (max-height: 540px) {
   .compare-section {
     min-height: 0;
-    padding-top: 46vh;
+    padding-block: 2rem;
   }
 
   .compare-layout {
@@ -1412,10 +1438,11 @@ body.menu-open {
   font-size: 0.9rem;
 }
 
-@media (max-width: 899px) {
+@media (max-width: 899px), (max-width: 1080px) and (max-height: 540px) {
   .menu-head {
+    display: block;
     min-height: 0;
-    padding-top: 46vh;
+    padding-top: 2rem;
   }
 
   .menu-head-inner {
@@ -1561,10 +1588,10 @@ figcaption {
   box-shadow: inset 0 0 0 1px rgba(201, 162, 74, 0.12), inset 0 0 80px rgba(7, 6, 5, 0.6);
 }
 
-@media (max-width: 899px) {
+@media (max-width: 899px), (max-width: 1080px) and (max-height: 540px) {
   .visit {
     min-height: 0;
-    padding-top: 46vh;
+    padding-top: 2rem;
   }
 
   .visit-inner {
@@ -1913,10 +1940,10 @@ figcaption {
   filter: saturate(0.85);
 }
 
-@media (max-width: 899px) {
+@media (max-width: 899px), (max-width: 1080px) and (max-height: 540px) {
   .page-hero {
     min-height: 0;
-    padding-top: calc(var(--header-h) + 42vh);
+    padding-top: calc(var(--header-h) + 1.5rem);
   }
 
   .page-hero-inner,
@@ -1932,7 +1959,7 @@ figcaption {
 
   .prose-section {
     min-height: 0;
-    padding: 3rem 0;
+    padding: 2rem 0;
   }
 
   .prose-section > .container > .prose {
@@ -2202,7 +2229,7 @@ figcaption {
   color: var(--ink);
 }
 
-@media (max-width: 899px) {
+@media (max-width: 899px), (max-width: 1080px) and (max-height: 540px) {
   .setmore-tab {
     display: none;
   }
@@ -2229,6 +2256,23 @@ figcaption {
 
   body {
     padding-bottom: calc(62px + env(safe-area-inset-bottom));
+  }
+}
+
+/* A landscape phone has room beside the copy, but very little above it. */
+@media (min-width: 660px) and (max-width: 1080px) and (max-height: 540px) {
+  .has-scene .container:has(> .tool-stage) {
+    display: grid;
+    grid-template-columns: 35% minmax(0, 1fr);
+    align-items: start;
+    gap: 3vw;
+  }
+  .has-scene .container > .tool-stage {
+    width: 100%;
+    height: min(60svh, 31vw);
+    position: sticky;
+    top: calc(var(--header-h) + 0.5rem);
+    margin: 0;
   }
 }
 

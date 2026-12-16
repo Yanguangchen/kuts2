@@ -53,9 +53,10 @@ it sits behind:
 | `ledger` | one gold line per menu item, drawn from its lowest to its highest published price (read from the page) |
 | `visit` | the scissors close and point down to the salon |
 
-On wide screens the tools fill the space the section's text leaves free (the
-text column is measured), so they never sit on top of the copy; on narrow
-screens they sit above the text.
+On wide screens the tools fill the space beside the measured text column.
+On phones a single canvas moves between dedicated spaces above the copy or
+beside it in landscape. Each illustration scrolls with its section. The
+`-dim` sections leave the entire width for reading on phones.
 
 Inner pages use `inspect`, `frizz`, `sleek`, `perm`, `cut-only`, `curl-only`,
 `care-only` and `quiet`. Add `-dim` (where defined) for a quieter backdrop
