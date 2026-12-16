@@ -16,6 +16,25 @@
     <meta name="geo.placename" content="Singapore" />
     <meta name="geo.position" content="1.3039;103.9045" />
     <meta name="ICBM" content="1.3039, 103.9045" />
+    <style>
+      html.preparing body { visibility: hidden; }
+      html.preparing::after {
+        content: "Kuts & Kurls";
+        position: fixed;
+        inset: 0;
+        z-index: 2147483647;
+        display: grid;
+        place-items: center;
+        background: #100d0a;
+        color: #e8c47e;
+        font: italic 2rem Georgia, serif;
+      }
+    </style>
+    <script>
+      // Keep navigation usable even if the application module never arrives.
+      document.documentElement.classList.add("preparing");
+      setTimeout(() => document.documentElement.classList.remove("preparing"), 4500);
+    </script>
     <link rel="canonical" href="https://kutskurls.com/" />
     <link rel="manifest" href="/manifest.json" />
     <link rel="icon" href="/public/favicon-32.png" type="image/png" sizes="32x32" />

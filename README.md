@@ -61,7 +61,7 @@ Inner pages use `inspect`, `frizz`, `sleek`, `perm`, `cut-only`, `curl-only`,
 `care-only` and `quiet`. Add `-dim` (where defined) for a quieter backdrop
 behind dense text.
 
-The scene loads after the page, only when WebGL2 is available, and not with
+The scene loads during app initialization, only when WebGL2 is available, and not with
 Save-Data. With `prefers-reduced-motion` it jumps between stages instead of
 animating. Pages work fully without it. Set `data-scene="off"` on `<body>` to
 disable it on a page.
