@@ -86,7 +86,7 @@ const FX = {
   // fr = where it ends on the right, ft/fb = the free band's top and bottom).
   // With free = 0 they sit at x. On narrow screens the composition is
   // shifted by nx (in its own units) and scaled by nzoom.
-  nx: 0, nzoom: 1,
+  nx: 0, nzoom: 1, besideMark: 0,
   free: 1, fl: 0.5, fr: 0.975, ft: 0.08, fb: 0.98, x: 0.42,
 };
 
@@ -154,7 +154,7 @@ const PIN = {
 
 const PRESETS = {
   // Home: the visit, in order.
-  arrive: { ...KIT, zoom: 1.12, mdim: 0.45 },
+  arrive: { ...KIT, zoom: 1.12, mdim: 0.88 },
   consult: TRAY,
   cut: SCISSOR_OVER_COMB,
   colour: SHADE_FAN,
@@ -479,8 +479,8 @@ function makeMaterials(lite) {
     gold: new M({ color: new Color("#e8c47e"), metalness: 1, roughness: 0.2 }),
     goldBrushed: new M({ color: new Color("#d6b06a"), metalness: 1, roughness: 0.36 }),
     blackChrome: new M({ color: new Color("#4a443c"), metalness: 1, roughness: 0.22 }),
-    black: new M({ color: new Color("#0b0a09"), metalness: 0, roughness: 0.3, ...gloss }),
-    satin: new M({ color: new Color("#100e0c"), metalness: 0, roughness: 0.5, ...(lite ? {} : { clearcoat: 0.35, clearcoatRoughness: 0.3 }) }),
+    black: new M({ color: new Color("#181717"), metalness: 0, roughness: 0.3, ...gloss }),
+    satin: new M({ color: new Color("#22201f"), metalness: 0, roughness: 0.5, ...(lite ? {} : { clearcoat: 0.35, clearcoatRoughness: 0.3 }) }),
     rubber: new M({ color: new Color("#0a0908"), metalness: 0, roughness: 0.75 }),
   };
 }
@@ -496,13 +496,17 @@ function studioEnvironment(renderer) {
     m.lookAt(new Vector3(...look));
     env.add(m);
   };
+  // Backlit edges separate the black lacquer from the dark page.
+  panel(7, 3, [0.74, 0.84, 1], 2.2, [-1, 2, -5], [0, 0, 0]);
+  panel(0.38, 5, [1, 0.96, 0.90], 6, [-3.8, 0.5, 3.5], [0, 0, 0]);
+  panel(5, 1.6, [1, 0.93, 0.85], 1.4, [1, -2, -4], [0, 0, 0]);
   panel(6, 2.2, [1, 0.95, 0.88], 3.2, [0, 3.6, 1.5], [0, 0, 0]); // overhead soft box
   panel(1.0, 5.5, [1, 0.98, 0.94], 5.0, [-4.5, 0.6, 2.5], [0, 0, 0]); // left strip
   panel(1.0, 5.5, [1, 0.8, 0.5], 4.2, [4.6, 0.2, 0.5], [0, 0, 0]); // right strip, warm
   panel(4, 1.2, [1, 0.86, 0.62], 1.4, [0, -3.2, 3], [0, 0, 0]); // low warm bounce
-  panel(3, 3, [1, 0.9, 0.75], 1.1, [0, 0.5, 5.5], [0, 0, 0]); // behind the camera
+  panel(5, 3, [1, 0.94, 0.86], 1.65, [0, 0.5, 5.5], [0, 0, 0]); // behind the camera
   const pmrem = new PMREMGenerator(renderer);
-  const rt = pmrem.fromScene(env, 0.035);
+  const rt = pmrem.fromScene(env, 0.012);
   pmrem.dispose();
   env.traverse((o) => {
     if (o.geometry) o.geometry.dispose();
@@ -537,10 +541,17 @@ function buildDryer(M) {
     [0.335, 0.6], [0.336, 0.7], [0.318, 0.8], [0.28, 0.95], [0.245, 1.1], [0.236, 1.18], [0.2, 1.185], [0.19, 1.1],
   ], 56)), M.satin, g);
   mesh(flatten(latheX([[0.244, 1.16], [0.24, 1.205], [0.196, 1.205]], 56)), M.gold, g);
+  // Recess the black outlet behind the metallic lip.
+  mesh(flatten(latheX([[0.19, 1.1], [0.001, 1.1]], 56)), M.rubber, g);
+  mesh(ringX(0.44, 0.007, -0.07), M.blackChrome, g);
+  mesh(ringX(0.449, 0.006, -0.28), M.blackChrome, g);
   // gold bands and the rear grille
   mesh(ringX(0.372, 0.022, 0.62), M.gold, g);
   mesh(ringX(0.452, 0.016, -0.86), M.gold, g);
   for (const r of [0.1, 0.19, 0.28, 0.36]) mesh(ringX(r, 0.011, -0.988), M.goldBrushed, g);
+  for (let i = 0; i < 6; i++) {
+    mesh(new BoxGeometry(0.012, 0.72, 0.012), M.blackChrome, g, [-0.987, 0, 0], [i * Math.PI / 6, 0, 0]);
+  }
   const cap = mesh(new SphereGeometry(0.055, 20, 12), M.gold, g, [-0.99, 0, 0]);
   cap.scale.set(0.45, 1, 1);
   // handle, angled back, with two switches, a hanging loop and the cable
@@ -577,7 +588,18 @@ function bladeShape(s) {
 
 function buildScissorHalf(M, s) {
   const g = new Group();
-  mesh(extrude(bladeShape(s), 0.026, 0.006), M.gold, g);
+  // A shallow convex grind sweeps the softbox reflection across the blade.
+  const blade = extrude(bladeShape(s), 0.026, 0.006);
+  const { position, normal } = blade.attributes;
+  const n = new Vector3();
+  for (let i = 0; i < normal.count; i++) {
+    n.fromBufferAttribute(normal, i);
+    n.y += position.getY(i) * 2.8 * Math.abs(n.z);
+    n.x += position.getX(i) * 0.16 * Math.abs(n.z);
+    n.normalize();
+    normal.setXYZ(i, n.x, n.y, n.z);
+  }
+  mesh(blade, M.goldBrushed, g);
   const shank = new CatmullRomCurve3([
     new Vector3(-0.04, -0.03 * s, 0), new Vector3(-0.25, 0.04 * s, 0),
     new Vector3(-0.45, 0.12 * s, 0), new Vector3(-0.61, 0.185 * s, 0),
@@ -976,6 +998,14 @@ export function startScene(options = {}) {
         for (const rect of range.getClientRects()) right = Math.max(right, rect.right);
       }
       z.fl = Math.min(0.72, (right || mark.getBoundingClientRect().right) / vw);
+      if (narrowQuery.matches) {
+        const top = el.getBoundingClientRect().top;
+        const rect = mark.getBoundingClientRect();
+        z.besideMark = 1;
+        z.ft = (rect.top - top) / vh;
+        z.fb = (rect.bottom - top) / vh;
+        return z;
+      }
       const cue = el.querySelector(".scroll-cue");
       if (cue && cue.offsetWidth) z.fr = Math.max(z.fl + 0.2, Math.min(0.975, cue.getBoundingClientRect().left / vw - 0.012));
       const grid = el.querySelector(".hero-grid");
@@ -1103,6 +1133,13 @@ export function startScene(options = {}) {
       scale = Math.min((visW * 0.94) / SIZE, (0.38 * visH) / SIZE) * Math.min(p.zoom, 1) * p.nzoom;
       px = p.nx * scale;
       py = (0.5 - 0.27) * visH;
+      // The home wordmark occupies the left side even on phones.
+      if (p.besideMark > 0) {
+        const width = (p.fr - p.fl) * visW;
+        scale += (width * 0.92 / SIZE - scale) * p.besideMark;
+        px += (((p.fl + p.fr) / 2 - 0.5) * visW - px) * p.besideMark;
+        py += ((0.5 - (p.ft + p.fb) / 2) * visH - py) * p.besideMark;
+      }
     } else {
       const l = p.fl + 0.015;
       const r = p.fr;
@@ -1127,6 +1164,8 @@ export function startScene(options = {}) {
   let last = performance.now();
   let time = 0;
   let slowFrames = 0;
+  let resolveReady;
+  const ready = new Promise((resolve) => { resolveReady = resolve; });
   let frames = 0;
   let pinSpin = 0;
 
@@ -1144,9 +1183,10 @@ export function startScene(options = {}) {
     requestAnimationFrame(frame);
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
-    if (document.hidden) return;
+    if (document.hidden || (frames > 0 && document.documentElement.classList.contains("preparing"))) return;
 
     target = targetAt(window.scrollY);
+    if (frames === 0) Object.assign(current, target);
     let moving = false;
     if (reduced) {
       for (const k of KEYS) {
@@ -1171,7 +1211,10 @@ export function startScene(options = {}) {
     renderer.render(scene, camera);
     dirty = false;
 
-    if (frames === 0) canvas.classList.add("is-ready");
+    if (frames === 0) {
+      canvas.classList.add("is-ready");
+      resolveReady();
+    }
     // Drop resolution on devices that cannot keep up.
     frames++;
     if (frames > 20 && frames < 200 && dt > 0.034) slowFrames++;
@@ -1209,6 +1252,7 @@ export function startScene(options = {}) {
   canvas.addEventListener("webglcontextlost", (e) => {
     e.preventDefault();
     running = false;
+    resolveReady();
     canvas.classList.remove("is-ready");
   });
 
@@ -1217,6 +1261,7 @@ export function startScene(options = {}) {
 
   // Small hook for tests and for anyone tuning the stages in the console.
   const api = {
+    ready,
     presets: PRESETS,
     stage(name) {
       forced = name ? FLAT[name] || null : null;

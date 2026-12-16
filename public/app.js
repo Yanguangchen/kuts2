@@ -218,17 +218,23 @@ function webglAvailable() {
   }
 }
 
+// Only wait for images in the opening viewport, never maps or lazy galleries.
+function revealHome(sceneReady) {
+  const images = Array.from(document.images).filter((image) => {
+    const rect = image.getBoundingClientRect();
+    return rect.width && rect.bottom > 0 && rect.top < innerHeight;
+  });
+  Promise.allSettled([sceneReady, document.fonts?.ready, ...images.map((image) => image.decode())])
+    .then(() => requestAnimationFrame(() => document.documentElement.classList.remove("preparing")));
+}
+
 function loadScene() {
   if (document.body.dataset.scene === "off") return;
   const saveData = navigator.connection && navigator.connection.saveData;
   if (saveData || !webglAvailable()) return;
-  const start = () => {
-    import("/public/scene.js")
-      .then((m) => m.startScene({ reducedMotion }))
-      .catch(() => {});
-  };
-  if (document.readyState === "complete") start();
-  else window.addEventListener("load", start, { once: true });
+  return import("/public/scene.js")
+    .then(({ startScene }) => startScene({ reducedMotion })?.ready)
+    .catch((error) => console.warn("Using static layout.", error));
 }
 
 /* ---------- third parties (after the page is idle) --------------------- */
@@ -291,7 +297,8 @@ function init() {
   initGallery();
   observeReveals();
   initRail();
-  loadScene();
+  if (document.documentElement.classList.contains("preparing")) revealHome(loadScene());
+  else loadScene();
   initDeferredThirdParties();
 }
 
